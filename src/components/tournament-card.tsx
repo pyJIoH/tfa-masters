@@ -29,7 +29,7 @@ export function TournamentCard({ view, playersById }: { view: TournamentView; pl
   return (
     <Link
       href={`/tournaments/${t.id}`}
-      className="card group hover:border-brand/40 flex gap-4 p-4 transition hover:-translate-y-0.5"
+      className="card group hover:border-brand/40 flex min-w-0 gap-4 p-4 transition hover:-translate-y-0.5"
     >
       <DateTile date={t.date} />
       <div className="min-w-0 flex-1">

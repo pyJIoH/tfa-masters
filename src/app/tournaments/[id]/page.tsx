@@ -436,7 +436,7 @@ function ScheduleTab({
           }
         />
       ) : (
-        <div className={cn("grid items-start gap-6", !knockout && "xl:grid-cols-[minmax(0,1fr)_22rem]")}>
+        <div className={cn("grid grid-cols-1 items-start gap-6", !knockout && "xl:grid-cols-[minmax(0,1fr)_22rem]")}>
           <ScheduleBoard
             rounds={rounds}
             layout={knockout ? "bracket" : "rounds"}

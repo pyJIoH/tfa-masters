@@ -6,17 +6,25 @@ export function RatingChart({ points }: { points: { label: string; value: number
   const values = points.map((p) => p.value);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  const span = Math.max(max - min, 20);
-  const lo = min - span * 0.15;
-  const hi = max + span * 0.15;
+  // Линия занимает полосу между plotTop и plotBottom: сверху и снизу остаётся место для подписей значений.
+  const plotTop = pad.top + 8;
+  const plotBottom = height - pad.bottom - 26;
+  // Совсем маленькие изменения не растягиваем на всю высоту.
+  const range = Math.max(max - min, 6);
+  const lo = (max + min) / 2 - range / 2;
 
   const x = (i: number) =>
     pad.left + (points.length === 1 ? 0 : (i / (points.length - 1)) * (width - pad.left - pad.right));
-  const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo)) * (height - pad.top - pad.bottom);
+  const y = (v: number) => plotBottom - ((v - lo) / range) * (plotBottom - plotTop);
   const line = points.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join(" ");
   const area = `${line} L${x(points.length - 1).toFixed(1)} ${height - pad.bottom} L${x(0).toFixed(1)} ${height - pad.bottom} Z`;
   // Подписи значений — у первой, последней и экстремальных точек, чтобы не слипались.
   const labelled = new Set([0, points.length - 1, values.indexOf(max), values.indexOf(min)]);
+  // Подпись ставим с той стороны, куда линия не уходит: во «впадине» — под точкой, иначе — над ней.
+  const labelBelow = (i: number) => {
+    const neighbours = [values[i - 1], values[i + 1]].filter((v) => v !== undefined);
+    return neighbours.every((v) => v >= values[i]) && neighbours.some((v) => v > values[i]);
+  };
 
   return (
     <figure>
@@ -37,7 +45,7 @@ export function RatingChart({ points }: { points: { label: string; value: number
             {labelled.has(i) && (
               <text
                 x={x(i)}
-                y={y(p.value) - 11}
+                y={labelBelow(i) ? y(p.value) + 20 : y(p.value) - 11}
                 textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}
                 fontSize="13"
                 fontWeight="700"
