@@ -1,0 +1,42 @@
+{
+  "name": "tfa-masters",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "sh scripts/with-node.sh next dev",
+    "build": "sh scripts/with-node.sh next build",
+    "start": "sh scripts/with-node.sh next start",
+    "serve": "npm run build && npm run start",
+    "lint": "sh scripts/with-node.sh eslint",
+    "typecheck": "sh scripts/with-node.sh sh -c 'next typegen && tsc --noEmit'",
+    "test": "sh scripts/with-node.sh vitest run",
+    "check": "npm run typecheck && npm run lint && npm run test",
+    "db:generate": "sh scripts/with-node.sh drizzle-kit generate",
+    "db:seed": "sh scripts/with-node.sh tsx --env-file-if-exists=.env.local scripts/seed.ts",
+    "db:backup": "sh scripts/with-node.sh tsx --env-file-if-exists=.env.local scripts/backup.ts",
+    "demo:seed": "DATABASE_URL=file:./data/demo.db sh scripts/with-node.sh tsx scripts/seed-demo.ts",
+    "demo": "npm run demo:seed && DATABASE_URL=file:./data/demo.db TFA_DEMO=1 sh scripts/with-node.sh next dev --port 3001"
+  },
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "drizzle-orm": "^0.45.4",
+    "lucide-react": "^1.87.0",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^24.19.4",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.0",
+    "tailwindcss": "4.3.3",
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  }
+}

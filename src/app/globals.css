@@ -1,0 +1,216 @@
+@import "tailwindcss";
+
+/* ---------- Палитра: корт, мяч и спокойные нейтральные тона ---------- */
+:root {
+  --bg: #f2f4ee;
+  --surface: #ffffff;
+  --surface-2: #f5f7f2;
+  --ink: #10201a;
+  --muted: #5b6b62;
+  --line: #dde4da;
+  --brand: #0b6b47;
+  --brand-strong: #085236;
+  --brand-ink: #ffffff;
+  --brand-soft: #e1f0e8;
+  --ball: #d8f24a;
+  --ball-ink: #233006;
+  --court: #0a3d2b;
+  --court-2: #0f5239;
+  --danger: #b93a26;
+  --danger-soft: #fbe9e5;
+  --gold: #b07d10;
+  --gold-soft: #fbf1d3;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #09110d;
+    --surface: #101a15;
+    --surface-2: #15221b;
+    --ink: #e7efe9;
+    --muted: #8fa398;
+    --line: #1f2e26;
+    --brand: #3ccf91;
+    --brand-strong: #6fe0ae;
+    --brand-ink: #04140c;
+    --brand-soft: #11281d;
+    --ball: #d8f24a;
+    --ball-ink: #1b2604;
+    --court: #0c2a1f;
+    --court-2: #123c2b;
+    --danger: #f08a75;
+    --danger-soft: #331712;
+    --gold: #e7bd4f;
+    --gold-soft: #2c2410;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: var(--font-unbounded), var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-ball: var(--ball);
+  --color-ball-ink: var(--ball-ink);
+  --color-court: var(--court);
+  --color-court-2: var(--court-2);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+
+  --shadow-card: 0 1px 2px rgb(16 32 26 / 0.04), 0 8px 24px -12px rgb(16 32 26 / 0.12);
+  --shadow-pop: 0 12px 40px -8px rgb(0 0 0 / 0.35);
+
+  --animate-rise: rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-sheet: sheet 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pulse-dot: pulse-dot 1.6s ease-in-out infinite;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes sheet {
+    from {
+      opacity: 0;
+      transform: translateY(24px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes pulse-dot {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.8);
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+  ::selection {
+    background: var(--ball);
+    color: var(--ball-ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  button,
+  [role="button"],
+  summary,
+  label[for],
+  select {
+    cursor: pointer;
+  }
+  dialog {
+    color: inherit;
+  }
+  dialog::backdrop {
+    background: rgb(4 14 9 / 0.55);
+    backdrop-filter: blur(3px);
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap transition select-none active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
+  }
+  .btn-sm {
+    @apply min-h-9 rounded-lg px-3 text-[13px];
+  }
+  .btn-primary {
+    @apply bg-brand text-brand-ink hover:bg-brand-strong;
+  }
+  .btn-ball {
+    @apply bg-ball text-ball-ink hover:brightness-95;
+  }
+  .btn-outline {
+    @apply border-line bg-surface text-ink hover:border-brand/50 hover:bg-surface-2 border;
+  }
+  .btn-ghost {
+    @apply text-ink hover:bg-ink/5;
+  }
+  .btn-danger {
+    @apply bg-danger-soft text-danger hover:brightness-95;
+  }
+
+  .card {
+    @apply border-line bg-surface shadow-card rounded-2xl border;
+  }
+
+  .field {
+    @apply border-line bg-surface text-ink placeholder:text-muted/70 focus:border-brand focus:ring-brand/20 min-h-11 w-full rounded-xl border px-3.5 text-[15px] transition outline-none focus:ring-4;
+  }
+  textarea.field {
+    @apply py-2.5 leading-relaxed;
+  }
+  .label {
+    @apply text-ink mb-1.5 block text-[13px] font-semibold;
+  }
+  .hint {
+    @apply text-muted mt-1.5 text-xs leading-relaxed;
+  }
+
+  .chip {
+    @apply bg-ink/5 text-ink inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap;
+  }
+
+  .eyebrow {
+    @apply text-muted text-[11px] font-bold tracking-[0.14em] uppercase;
+  }
+
+  .page-title {
+    @apply font-display text-2xl leading-tight font-semibold tracking-tight sm:text-3xl;
+  }
+
+  .num {
+    @apply font-display tabular-nums;
+  }
+
+  .skeleton {
+    @apply bg-ink/[0.06] animate-pulse rounded-xl;
+  }
+}
+
+/* Линии корта для «героя» на главной и шапки турнира */
+.court-lines {
+  background-color: var(--court);
+  background-image:
+    radial-gradient(120% 140% at 100% 0%, rgb(216 242 74 / 0.16), transparent 55%),
+    linear-gradient(160deg, var(--court-2), var(--court));
+}
