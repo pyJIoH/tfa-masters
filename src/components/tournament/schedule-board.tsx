@@ -70,7 +70,7 @@ function SideRow({
                 <span className={cn(side.ids[i] === me && "bg-ball text-ball-ink rounded px-1")}>{name}</span>
               </span>
             ))
-          : "ожидается"}
+          : (side.placeholder ?? "ожидается")}
       </p>
       {sets && sets.length > 0 && (
         <div className="flex shrink-0 gap-2">
@@ -87,7 +87,9 @@ function SideRow({
           ))}
         </div>
       )}
-      {state === "win" && (!sets || sets.length === 0) && <Check className="text-brand size-4 shrink-0" aria-label="победа" />}
+      {state === "win" && known && (!sets || sets.length === 0) && (
+        <Check className="text-brand size-4 shrink-0" aria-label="победа" />
+      )}
     </div>
   );
 }
@@ -114,6 +116,7 @@ function MatchCard({
     <>
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="eyebrow">
+          {match.group && `Группа ${match.group} · `}
           {match.bracket === "third" ? "За 3-е место" : match.court ? `Корт ${match.court}` : isBye ? "Без игры" : "Корт по готовности"}
         </span>
         <span className="text-[11px] font-semibold">
@@ -252,8 +255,47 @@ function NextUp({ rounds, me }: { rounds: RoundItem[]; me: number }) {
   return <p className="text-muted text-sm">Все ваши матчи сыграны.</p>;
 }
 
+/** Сетка на выбывание: колонка на каждый круг. */
+function BracketView({
+  title,
+  rounds,
+  me,
+  canEdit,
+  onOpen,
+}: {
+  title: string | null;
+  rounds: RoundItem[];
+  me: number | null;
+  canEdit: (m: MatchItem) => boolean;
+  onOpen: (m: MatchItem) => void;
+}) {
+  // Если у сетки есть свой заголовок, названия кругов уходят на уровень ниже.
+  const RoundHeading = title ? "h4" : "h3";
+  return (
+    <section>
+      {title && <h3 className="font-display mb-3 text-base font-semibold">{title}</h3>}
+      <div className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
+        <div className="flex min-w-max items-stretch gap-4">
+          {rounds.map((round) => (
+            <div key={round.key} className="flex w-64 flex-col">
+              <RoundHeading className={cn("font-display mb-3 text-sm font-semibold", title && "text-muted")}>
+                {round.name}
+              </RoundHeading>
+              <div className="flex flex-1 flex-col justify-around gap-3">
+                {round.matches.map((match) => (
+                  <MatchCard key={match.id} match={match} me={me} editable={canEdit(match)} onOpen={() => onOpen(match)} compact />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function ScheduleBoard(props: BoardProps) {
-  const { rounds, layout, canScore, live, currentRound, people, lockedNote } = props;
+  const { rounds, canScore, live, currentRound, people, lockedNote } = props;
   const [me, setMe] = useMe();
   const [activeId, setActiveId] = useState<number | null>(null);
 
@@ -261,18 +303,48 @@ export function ScheduleBoard(props: BoardProps) {
   const all = rounds.flatMap((r) => r.matches);
   const active = activeId === null ? null : (all.find((m) => m.id === activeId) ?? null);
   const canEdit = (m: MatchItem) => canScore && m.status !== "bye" && m.a.ids.length > 0 && m.b.ids.length > 0;
+
+  // Раунды и туры (в том числе групповые) идут карточками, плей-офф и утешительная сетка — сетками.
+  const league = rounds.filter((r) => r.stage === "league");
+  const playoff = rounds.filter((r) => r.stage === "playoff");
+  const consolation = rounds.filter((r) => r.stage === "consolation");
+  const hasBrackets = playoff.length > 0 || consolation.length > 0;
   // Пока турнир идёт, наверху — то, что ещё предстоит сыграть; сыгранные раунды уходят вниз.
-  const upcoming = live ? rounds.filter((r) => !r.complete) : rounds;
-  const finished = live ? rounds.filter((r) => r.complete) : [];
+  const upcoming = live ? league.filter((r) => !r.complete) : league;
+  const finished = live ? league.filter((r) => r.complete) : [];
+  // Когда группы доиграны, главное на странице — сетка.
+  const bracketsFirst = league.every((r) => r.complete);
   const roundCard = (round: RoundItem) => (
     <RoundCard
-      key={round.round}
+      key={round.key}
       round={round}
       isCurrent={live && round.round === currentRound}
       me={meHere}
       canEdit={canEdit}
       onOpen={(m) => setActiveId(m.id)}
     />
+  );
+  const brackets = hasBrackets && (
+    <>
+      {playoff.length > 0 && (
+        <BracketView
+          title={league.length > 0 ? "Плей-офф" : consolation.length > 0 ? "Основная сетка" : null}
+          rounds={playoff}
+          me={meHere}
+          canEdit={canEdit}
+          onOpen={(m) => setActiveId(m.id)}
+        />
+      )}
+      {consolation.length > 0 && (
+        <BracketView
+          title="Утешительная сетка"
+          rounds={consolation}
+          me={meHere}
+          canEdit={canEdit}
+          onOpen={(m) => setActiveId(m.id)}
+        />
+      )}
+    </>
   );
 
   return (
@@ -305,41 +377,24 @@ export function ScheduleBoard(props: BoardProps) {
         </div>
       )}
 
-      {layout === "rounds" ? (
+      {bracketsFirst && brackets}
+      {live && league.length > 0 && upcoming.length === 0 && !hasBrackets && (
+        <p className="card text-muted p-4 text-center text-sm">Все матчи этой категории сыграны.</p>
+      )}
+      {upcoming.length > 0 && (
         <>
-          {live && upcoming.length === 0 && (
-            <p className="card text-muted p-4 text-center text-sm">Все матчи этой категории сыграны.</p>
-          )}
-          {upcoming.length > 0 && <div className="grid items-start gap-3 md:grid-cols-2">{upcoming.map(roundCard)}</div>}
-          {finished.length > 0 && (
-            <>
-              <h3 className="font-display text-muted pt-2 text-sm font-semibold">Сыгранные раунды</h3>
-              <div className="grid items-start gap-3 md:grid-cols-2">{finished.map(roundCard)}</div>
-            </>
-          )}
+          {hasBrackets && <h3 className="font-display text-base font-semibold">Групповой этап</h3>}
+          <div className="grid items-start gap-3 md:grid-cols-2">{upcoming.map(roundCard)}</div>
         </>
-      ) : (
-        <div className="-mx-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
-          <div className="flex min-w-max items-stretch gap-4">
-            {rounds.map((round) => (
-              <div key={round.round} className="flex w-64 flex-col">
-                <h3 className="font-display mb-3 text-sm font-semibold">{round.name}</h3>
-                <div className="flex flex-1 flex-col justify-around gap-3">
-                  {round.matches.map((match) => (
-                    <MatchCard
-                      key={match.id}
-                      match={match}
-                      me={meHere}
-                      editable={canEdit(match)}
-                      onOpen={() => setActiveId(match.id)}
-                      compact
-                    />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+      )}
+      {!bracketsFirst && brackets}
+      {finished.length > 0 && (
+        <>
+          <h3 className="font-display text-muted pt-2 text-sm font-semibold">
+            {hasBrackets ? "Групповой этап: сыгранные туры" : "Сыгранные раунды"}
+          </h3>
+          <div className="grid items-start gap-3 md:grid-cols-2">{finished.map(roundCard)}</div>
+        </>
       )}
 
       {lockedNote && <p className="text-muted text-center text-[13px]">{lockedNote}</p>}
@@ -351,7 +406,6 @@ export function ScheduleBoard(props: BoardProps) {
           formatKey={props.formatKey}
           americano={props.americano}
           isAdmin={props.isAdmin}
-          layout={layout}
           onClose={() => setActiveId(null)}
         />
       )}

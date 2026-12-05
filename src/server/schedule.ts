@@ -2,8 +2,11 @@ import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { byes, divisions, entries, matches, type Division, type Entry, type Match, type Tournament } from "@/db/schema";
 import { generateAmericano, type AmericanoHistoryRound } from "@/lib/americano";
-import { bracketRounds, firstRound, roundRobinRounds } from "@/lib/brackets";
+import { bracketRounds, consolationBracket, firstRound, roundRobinRounds, type BracketSlot } from "@/lib/brackets";
+import { count } from "@/lib/format";
+import { MAX_GROUPS, MIN_GROUP_SIZE, playoffSlots, snakeGroups, type Qualifier } from "@/lib/groups";
 import { mulberry32, randomSeed, shuffle } from "@/lib/rng";
+import { groupQualifiers, groupTables, toCompetitor } from "@/lib/standings";
 import { UserError } from "./errors";
 
 /** Транзакция Drizzle: внутри неё доступны те же запросы, что и у базы. */
@@ -83,6 +86,8 @@ export async function rebuildAmericano(tx: Tx, division: Division, totalRounds: 
 export async function clearSchedule(tx: Tx, divisionId: number) {
   await tx.delete(matches).where(eq(matches.divisionId, divisionId));
   await tx.delete(byes).where(eq(byes.divisionId, divisionId));
+  // Вместе с расписанием пропадает и разбивка на группы.
+  await tx.update(entries).set({ groupNo: null }).where(eq(entries.divisionId, divisionId));
 }
 
 /** Круговой турнир: каждый с каждым. */
@@ -113,6 +118,46 @@ export async function buildRoundRobin(tx: Tx, division: Division, seed = randomS
   await tx.update(divisions).set({ rounds: rounds.length }).where(eq(divisions.id, division.id));
 }
 
+type MatchInsert = typeof matches.$inferInsert;
+
+/**
+ * Клетки сетки без участников: первый круг (с «проходами без игры»), следующие круги
+ * и, если нужно, матч за третье место. firstRoundNumber — номер первого круга сетки.
+ */
+function bracketRows(
+  division: Division,
+  slots: BracketSlot<unknown>[],
+  firstRoundNumber: number,
+  thirdPlace: boolean,
+): MatchInsert[] {
+  const totalRounds = Math.log2(slots.length * 2);
+  const courts = division.courts;
+  const courtFor = (position: number) => (courts.length > 0 ? courts[position % courts.length] : null);
+  const base = { tournamentId: division.tournamentId, divisionId: division.id, bracket: "main" as const };
+
+  const rows: MatchInsert[] = slots.map((slot) => {
+    const walkthrough = slot.a === null || slot.b === null;
+    return {
+      ...base,
+      round: firstRoundNumber,
+      position: slot.position,
+      court: walkthrough ? null : courtFor(slot.position),
+      status: walkthrough ? ("bye" as const) : ("scheduled" as const),
+      winner: walkthrough ? (slot.a !== null ? ("A" as const) : ("B" as const)) : null,
+    };
+  });
+  for (let depth = 2; depth <= totalRounds; depth++) {
+    const matchCount = 2 ** (totalRounds - depth);
+    for (let position = 0; position < matchCount; position++) {
+      rows.push({ ...base, round: firstRoundNumber + depth - 1, position, court: courtFor(position) });
+    }
+  }
+  if (thirdPlace && totalRounds >= 2) {
+    rows.push({ ...base, bracket: "third", round: firstRoundNumber + totalRounds - 1, position: 1, court: courtFor(1) });
+  }
+  return rows;
+}
+
 /**
  * Олимпийская сетка. seeded — участники в порядке посева (сильнейший первый).
  */
@@ -128,54 +173,135 @@ export async function buildBracket(tx: Tx, tournament: Tournament, division: Div
   }
 
   const totalRounds = bracketRounds(seeded.length);
-  const courts = division.courts;
-  const courtFor = (position: number) => (courts.length > 0 ? courts[position % courts.length] : null);
-  const base = { tournamentId: division.tournamentId, divisionId: division.id, bracket: "main" as const };
-
-  const rows: (typeof matches.$inferInsert)[] = firstRound(seeded).map((slot) => {
+  const slots = firstRound(seeded);
+  const rows = bracketRows(division, slots, 1, tournament.thirdPlace).map((row) => {
+    if (row.round !== 1 || row.bracket !== "main") return row;
+    const slot = slots[row.position];
     const a = sides(slot.a);
     const b = sides(slot.b);
-    const walkthrough = slot.a === null || slot.b === null;
-    return {
-      ...base,
-      round: 1,
-      position: slot.position,
-      court: walkthrough ? null : courtFor(slot.position),
-      entryA: slot.a?.id ?? null,
-      entryB: slot.b?.id ?? null,
-      a1: a.p1,
-      a2: a.p2,
-      b1: b.p1,
-      b2: b.p2,
-      status: walkthrough ? ("bye" as const) : ("scheduled" as const),
-      winner: walkthrough ? (slot.a ? ("A" as const) : ("B" as const)) : null,
-    };
+    return { ...row, entryA: slot.a?.id ?? null, entryB: slot.b?.id ?? null, a1: a.p1, a2: a.p2, b1: b.p1, b2: b.p2 };
   });
-  for (let round = 2; round <= totalRounds; round++) {
-    const count = 2 ** (totalRounds - round);
-    for (let position = 0; position < count; position++) {
-      rows.push({ ...base, round, position, court: courtFor(position) });
+
+  if (tournament.consolation) {
+    // Утешительная сетка: её первый круг идёт одновременно со вторым кругом основной.
+    const courts = division.courts;
+    const plan = consolationBracket(slots.map((slot) => slot.a !== null && slot.b !== null));
+    // Корты утешительной сетки — следующие по счёту после матчей основной в том же круге.
+    const mainRows = rows.slice();
+    for (const item of plan) {
+      const round = 1 + item.round;
+      const busy = mainRows.filter((row) => row.round === round).length;
+      rows.push({
+        tournamentId: division.tournamentId,
+        divisionId: division.id,
+        bracket: "consolation",
+        round,
+        position: item.position,
+        court: courts.length > 0 ? courts[(busy + item.position) % courts.length] : null,
+      });
     }
   }
-  if (tournament.thirdPlace && totalRounds >= 2) {
-    rows.push({ ...base, bracket: "third", round: totalRounds, position: 1, court: courtFor(1) });
-  }
+
   await tx.insert(matches).values(rows);
   await tx.update(divisions).set({ rounds: totalRounds }).where(eq(divisions.id, division.id));
   await syncBracket(tx, division.id);
 }
 
 /**
- * Продвигает победителей по сетке. Вызывается после каждого изменения счёта:
- * пересчитывает, кто должен стоять в каждом следующем матче. Если состав уже сыгранного
- * матча из-за исправления изменился, его результат сбрасывается.
+ * Группы + плей-офф. seeded — участники в порядке посева: по группам они расходятся «змейкой».
+ * Сразу создаётся и сетка плей-офф — её клетки заполняются сами, когда группы доиграны.
+ */
+export async function buildGroups(
+  tx: Tx,
+  tournament: Tournament,
+  division: Division,
+  seeded: Entry[],
+  withSeeds: boolean,
+  options: { groups: number; advance: number },
+  seed = randomSeed(),
+) {
+  const { groups, advance } = options;
+  if (!Number.isInteger(groups) || groups < 2 || groups > MAX_GROUPS) {
+    throw new UserError(`Число групп — от 2 до ${MAX_GROUPS}`);
+  }
+  if (advance !== 1 && advance !== 2) throw new UserError("Из группы выходит один участник или двое");
+  if (seeded.length < groups * MIN_GROUP_SIZE) {
+    throw new UserError(
+      `Чтобы сделать ${count(groups, "группу", "группы", "групп")}, нужно минимум ${groups * MIN_GROUP_SIZE} участников — по ${MIN_GROUP_SIZE} в группе`,
+    );
+  }
+  await clearSchedule(tx, division.id);
+
+  const split = snakeGroups(seeded, groups);
+  const groupOf = new Map<number, number>();
+  split.forEach((members, group) => members.forEach((entry) => groupOf.set(entry.id, group)));
+  for (const [i, entry] of seeded.entries()) {
+    await tx
+      .update(entries)
+      .set({ seed: withSeeds ? i + 1 : null, groupNo: groupOf.get(entry.id) ?? null })
+      .where(eq(entries.id, entry.id));
+  }
+
+  // Групповой этап: в каждой группе — свой круговой турнир, порядок туров определяется жребием.
+  const rnd = mulberry32(seed);
+  const tours = split.map((members) => roundRobinRounds(shuffle(members, rnd)));
+  const groupRounds = Math.max(...tours.map((t) => t.length));
+  const rows: MatchInsert[] = [];
+  for (let r = 0; r < groupRounds; r++) {
+    // Матчи групп чередуются, чтобы корты доставались всем группам по очереди.
+    const perGroup = tours.map((t) => t[r] ?? []);
+    const longest = Math.max(...perGroup.map((pairs) => pairs.length));
+    let position = 0;
+    for (let i = 0; i < longest; i++) {
+      for (const [group, pairs] of perGroup.entries()) {
+        const pair = pairs[i];
+        if (!pair) continue;
+        const [a, b] = pair;
+        rows.push({
+          tournamentId: division.tournamentId,
+          divisionId: division.id,
+          round: r + 1,
+          position,
+          court: division.courts[position] ?? null,
+          groupNo: group,
+          entryA: a.id,
+          entryB: b.id,
+          a1: a.player1Id,
+          a2: a.player2Id,
+          b1: b.player1Id,
+          b2: b.player2Id,
+        });
+        position += 1;
+      }
+    }
+  }
+
+  const playoffRounds = bracketRounds(groups * advance);
+  rows.push(...bracketRows(division, playoffSlots(groups, advance), groupRounds + 1, tournament.thirdPlace));
+
+  await tx.insert(matches).values(rows);
+  await tx
+    .update(divisions)
+    .set({ rounds: groupRounds + playoffRounds, groupCount: groups, advance })
+    .where(eq(divisions.id, division.id));
+  await syncBracket(tx, division.id);
+}
+
+/**
+ * Расставляет участников по сеткам. Вызывается после каждого изменения счёта:
+ * пересчитывает, кто вышел из групп, кто должен стоять в каждом следующем матче основной
+ * и утешительной сетки. Если состав уже сыгранного матча из-за исправления изменился,
+ * его результат сбрасывается.
  */
 export async function syncBracket(tx: Tx, divisionId: number) {
   const all = await tx.select().from(matches).where(eq(matches.divisionId, divisionId));
+  const main = all.filter((m) => m.bracket === "main");
+  if (main.length === 0) return;
+  const [division] = await tx.select().from(divisions).where(eq(divisions.id, divisionId));
   const divisionEntries = await tx.select().from(entries).where(eq(entries.divisionId, divisionId));
   const entryById = new Map(divisionEntries.map((e) => [e.id, e]));
-  const main = all.filter((m) => m.bracket !== "third");
-  const totalRounds = main.reduce((max, m) => Math.max(max, m.round), 0);
+  const openingRound = main.reduce((min, m) => Math.min(min, m.round), Infinity);
+  const finalRound = main.reduce((max, m) => Math.max(max, m.round), 0);
   const at = (round: number, position: number) => main.find((m) => m.round === round && m.position === position);
 
   const decided = (m: Match | undefined) => m !== undefined && m.winner !== null && (isPlayed(m) || m.status === "bye");
@@ -187,32 +313,62 @@ export async function syncBracket(tx: Tx, divisionId: number) {
     if (target.entryA === entryA && target.entryB === entryB) return;
     const a = sides(entryA === null ? null : entryById.get(entryA));
     const b = sides(entryB === null ? null : entryById.get(entryB));
-    const patch = {
-      entryA,
-      entryB,
-      a1: a.p1,
-      a2: a.p2,
-      b1: b.p1,
-      b2: b.p2,
-      // Состав изменился — прежний результат больше не действителен.
-      sets: null,
-      gamesA: null,
-      gamesB: null,
-      winner: null,
-      status: "scheduled" as const,
-    };
+    const lineup = { entryA, entryB, a1: a.p1, a2: a.p2, b1: b.p1, b2: b.p2 };
+    const patch =
+      target.status === "bye"
+        ? // «Проход без игры» остаётся проходом — меняется только тот, кто проходит.
+          lineup
+        : // Состав изменился — прежний результат больше не действителен.
+          { ...lineup, sets: null, gamesA: null, gamesB: null, winner: null, status: "scheduled" as const };
     await tx.update(matches).set(patch).where(eq(matches.id, target.id));
     Object.assign(target, patch);
   };
 
-  for (let round = 2; round <= totalRounds; round++) {
+  // 1. Выход из групп: клетки первого круга плей-офф закреплены за местами в группах.
+  if (division?.groupCount && division.advance) {
+    const tables = groupTables(divisionEntries.map(toCompetitor), all);
+    const finished = new Set<number>();
+    const qualified = new Map<string, number>();
+    for (const table of tables) {
+      if (!table.complete) continue;
+      finished.add(table.group);
+      groupQualifiers(table, division.advance).forEach((entryId, i) => qualified.set(`${table.group}:${i + 1}`, entryId));
+    }
+    // Пока группа не доиграна (или её счёт исправляют), клетка остаётся как была.
+    const resolve = (q: Qualifier | null, current: number | null) =>
+      q === null ? null : finished.has(q.group) ? (qualified.get(`${q.group}:${q.place}`) ?? null) : current;
+    for (const slot of playoffSlots(division.groupCount, division.advance)) {
+      const target = at(openingRound, slot.position);
+      if (target) await place(target, resolve(slot.a, target.entryA), resolve(slot.b, target.entryB));
+    }
+  }
+
+  // 2. Основная сетка: победители идут в следующий круг.
+  for (let round = openingRound + 1; round <= finalRound; round++) {
     const inRound = main.filter((m) => m.round === round).sort((x, y) => x.position - y.position);
     for (const target of inRound) {
       await place(target, winnerOf(at(round - 1, target.position * 2)), winnerOf(at(round - 1, target.position * 2 + 1)));
     }
   }
+
+  // 3. Матч за третье место — проигравшие полуфиналов.
   const third = all.find((m) => m.bracket === "third");
-  if (third && totalRounds >= 2) {
-    await place(third, loserOf(at(totalRounds - 1, 0)), loserOf(at(totalRounds - 1, 1)));
+  if (third && finalRound > openingRound) {
+    await place(third, loserOf(at(finalRound - 1, 0)), loserOf(at(finalRound - 1, 1)));
+  }
+
+  // 4. Утешительная сетка — проигравшие первого круга.
+  const consolation = all.filter((m) => m.bracket === "consolation");
+  if (consolation.length > 0) {
+    const opening = main.filter((m) => m.round === openingRound).sort((x, y) => x.position - y.position);
+    const consolationAt = (round: number, position: number) =>
+      consolation.find((m) => m.round === openingRound + round && m.position === position);
+    for (const item of consolationBracket(opening.map((m) => m.status !== "bye"))) {
+      const target = consolationAt(item.round, item.position);
+      if (!target) continue;
+      const entrant = (feed: typeof item.a) =>
+        feed.from === "main" ? loserOf(at(openingRound, feed.position)) : winnerOf(consolationAt(feed.round, feed.position));
+      await place(target, entrant(item.a), entrant(item.b));
+    }
   }
 }

@@ -5,12 +5,14 @@ import { blob, index, integer, real, sqliteTable, text } from "drizzle-orm/sqlit
 export type SetScore = [number, number];
 
 export const GENDERS = ["M", "F"] as const;
-export const FORMATS = ["americano", "round_robin", "single_elimination"] as const;
+export const FORMATS = ["americano", "round_robin", "single_elimination", "groups_playoff"] as const;
 export const DISCIPLINES = ["singles", "doubles"] as const;
 export const MATCH_FORMAT_KEYS = ["short4", "set6", "pro8", "bo3_mtb", "bo3"] as const;
 export const AWARD_MODES = ["overall", "by_gender"] as const;
 export const TOURNAMENT_STATUSES = ["upcoming", "live", "completed"] as const;
 export const MATCH_STATUSES = ["scheduled", "completed", "walkover", "bye"] as const;
+/** Сетки плей-офф: основная, матч за третье место, утешительная (для проигравших в первом круге). */
+export const BRACKETS = ["main", "third", "consolation"] as const;
 export const DIVISION_COLORS = ["green", "yellow", "blue", "red", "purple", "orange"] as const;
 
 export const players = sqliteTable("players", {
@@ -56,6 +58,8 @@ export const tournaments = sqliteTable("tournaments", {
   noAd: integer("no_ad", { mode: "boolean" }).notNull().default(false),
   awards: text("awards", { enum: AWARD_MODES }).notNull().default("overall"),
   thirdPlace: integer("third_place", { mode: "boolean" }).notNull().default(false),
+  /** Плей-офф: проигравшие в первом круге играют утешительную сетку. */
+  consolation: integer("consolation", { mode: "boolean" }).notNull().default(false),
   /** Разрешить вносить счёт всем посетителям, пока турнир идёт. */
   openScoring: integer("open_scoring", { mode: "boolean" }).notNull().default(true),
   status: text("status", { enum: TOURNAMENT_STATUSES }).notNull().default("upcoming"),
@@ -81,6 +85,10 @@ export const divisions = sqliteTable(
     courts: text("courts", { mode: "json" }).$type<string[]>().notNull().default([]),
     /** Запланированное число раундов (для американо). */
     rounds: integer("rounds"),
+    /** Группы + плей-офф: на сколько групп разбита категория. */
+    groupCount: integer("group_count"),
+    /** Группы + плей-офф: сколько участников выходит из каждой группы. */
+    advance: integer("advance"),
     sortOrder: integer("sort_order").notNull().default(0),
   },
   (t) => [index("divisions_tournament_idx").on(t.tournamentId)],
@@ -102,6 +110,8 @@ export const entries = sqliteTable(
       .references(() => players.id),
     player2Id: integer("player2_id").references(() => players.id),
     seed: integer("seed"),
+    /** Номер группы с 0 (группы + плей-офф); до жеребьёвки — пусто. */
+    groupNo: integer("group_no"),
     withdrawn: integer("withdrawn", { mode: "boolean" }).notNull().default(false),
     createdAt: text("created_at")
       .notNull()
@@ -125,7 +135,10 @@ export const matches = sqliteTable(
     /** Порядок внутри раунда с 0 (в плей-офф — позиция в сетке). */
     position: integer("position").notNull(),
     court: text("court"),
-    bracket: text("bracket", { enum: ["main", "third"] }),
+    /** Матч сетки плей-офф; пусто — матч раунда, тура или группы. */
+    bracket: text("bracket", { enum: BRACKETS }),
+    /** Группа, в которой играется матч группового этапа (с 0). */
+    groupNo: integer("group_no"),
     a1: integer("a1").references(() => players.id),
     a2: integer("a2").references(() => players.id),
     b1: integer("b1").references(() => players.id),
@@ -174,4 +187,5 @@ export type Discipline = (typeof DISCIPLINES)[number];
 export type MatchFormatKey = (typeof MATCH_FORMAT_KEYS)[number];
 export type AwardMode = (typeof AWARD_MODES)[number];
 export type TournamentStatus = (typeof TOURNAMENT_STATUSES)[number];
+export type Bracket = (typeof BRACKETS)[number];
 export type DivisionColor = (typeof DIVISION_COLORS)[number];

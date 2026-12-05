@@ -54,6 +54,13 @@ export const TOURNAMENT_KINDS: TournamentKind[] = [
     description: "Олимпийская система: проигравший выбывает. Сетка с посевом.",
   },
   {
+    key: "singles_groups",
+    format: "groups_playoff",
+    discipline: "singles",
+    title: "Одиночный — группы и плей-офф",
+    description: "Сначала группы «каждый с каждым», затем лучшие из групп играют сетку на выбывание.",
+  },
+  {
     key: "doubles_rr",
     format: "round_robin",
     discipline: "doubles",
@@ -67,6 +74,13 @@ export const TOURNAMENT_KINDS: TournamentKind[] = [
     title: "Парный — плей-офф",
     description: "Постоянные пары, олимпийская система с сеткой.",
   },
+  {
+    key: "doubles_groups",
+    format: "groups_playoff",
+    discipline: "doubles",
+    title: "Парный — группы и плей-офф",
+    description: "Постоянные пары: групповой этап, затем сетка плей-офф для лучших.",
+  },
 ];
 
 export function kindOf(t: Pick<Tournament, "format" | "discipline">): TournamentKind {
@@ -79,6 +93,11 @@ export function kindOf(t: Pick<Tournament, "format" | "discipline">): Tournament
 /** Участник — отдельный игрок (а не постоянная пара). */
 export function isIndividual(t: Pick<Tournament, "format" | "discipline">): boolean {
   return t.format === "americano" || t.discipline === "singles";
+}
+
+/** В турнире есть сетка на выбывание: победитель определяется в финале. */
+export function hasBracket(format: TournamentFormat): boolean {
+  return format === "single_elimination" || format === "groups_playoff";
 }
 
 /** Можно ли разыгрывать отдельные мужской и женский кубки. */
@@ -148,10 +167,23 @@ export function rulesSummary(t: Tournament): string[] {
     );
     rules.push(`Матч — ${f.label.toLowerCase()}, ${f.hint}.${scoring}`);
     rules.push("Побеждает тот, у кого больше побед. При равенстве — личная встреча, затем разница сетов и геймов.");
+  } else if (t.format === "groups_playoff") {
+    rules.push(
+      t.discipline === "singles"
+        ? "Сначала групповой этап: в своей группе каждый играет с каждым."
+        : "Сначала групповой этап: в своей группе каждая пара играет с каждой.",
+    );
+    rules.push("Места в группе — по числу побед. При равенстве у двоих решает личная встреча, затем разница сетов и геймов.");
+    rules.push("Лучшие из каждой группы выходят в плей-офф и играют на выбывание. Соперники по группе разводятся по разным половинам сетки.");
+    rules.push(`Матч — ${f.label.toLowerCase()}, ${f.hint}.${scoring}`);
+    rules.push(t.thirdPlace ? "Проигравшие в полуфиналах играют матч за третье место." : "Матч за третье место не играется.");
   } else {
     rules.push("Олимпийская система: проигравший выбывает, победитель идёт дальше по сетке.");
     rules.push(`Матч — ${f.label.toLowerCase()}, ${f.hint}.${scoring}`);
     rules.push(t.thirdPlace ? "Проигравшие в полуфиналах играют матч за третье место." : "Матч за третье место не играется.");
+    if (t.consolation) {
+      rules.push("Проигравшие в первом круге не уезжают домой: они играют утешительную сетку, так что у каждого минимум два матча.");
+    }
   }
   if (t.awards === "by_gender" && supportsGenderAwards(t)) {
     rules.push("В каждой категории два кубка: лучшему среди мужчин и лучшей среди женщин.");

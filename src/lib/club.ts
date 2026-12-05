@@ -1,10 +1,12 @@
 import type { Bye, Division, Entry, Match, Player, Tournament } from "@/db/schema";
-import { bracketRoundName } from "./brackets";
-import { isIndividual, supportsGenderAwards } from "./labels";
+import { bracketRoundName, consolationRoundName } from "./brackets";
+import { groupName } from "./groups";
+import { hasBracket, isIndividual, supportsGenderAwards } from "./labels";
 import { computeRatings, type RatingEvent, type RatingResult } from "./rating";
 import {
   americanoStandings,
   eliminationStandings,
+  groupsPlayoffStandings,
   isPlayed,
   roundRobinStandings,
   toCompetitor,
@@ -37,7 +39,13 @@ export type Award = {
   podium: { place: number; row: StandingRow }[];
 };
 
+/** Этап, к которому относится раунд: раунды и туры (в том числе групповые), сетка плей-офф, утешительная сетка. */
+export type RoundStage = "league" | "playoff" | "consolation";
+
 export type RoundView = {
+  /** Уникальный ключ раунда внутри категории. */
+  key: string;
+  stage: RoundStage;
   round: number;
   name: string;
   matches: Match[];
@@ -46,13 +54,27 @@ export type RoundView = {
   complete: boolean;
 };
 
+export type GroupView = {
+  /** Номер группы с 0. */
+  group: number;
+  name: string;
+  rows: StandingRow[];
+  /** Все матчи группы сыграны. */
+  complete: boolean;
+  /** Кто сейчас занимает места, дающие выход в плей-офф. */
+  passing: number[];
+};
+
 export type DivisionView = {
   division: Division;
   entries: Entry[];
   competitors: Competitor[];
   matches: Match[];
   rounds: RoundView[];
+  /** Итоговые места категории. */
   standings: StandingRow[];
+  /** Таблицы групп (только для формата «группы + плей-офф» после жеребьёвки). */
+  groups: GroupView[];
   awards: Award[];
   totalMatches: number;
   completedMatches: number;
@@ -108,24 +130,39 @@ export type Club = {
   stats: Map<number, PlayerStats>;
 };
 
+const STAGES: RoundStage[] = ["league", "playoff", "consolation"];
+
+function stageOf(m: Match): RoundStage {
+  if (m.bracket === "consolation") return "consolation";
+  return m.bracket === null ? "league" : "playoff";
+}
+
 function buildRounds(tournament: Tournament, matches: Match[], byes: Bye[]): RoundView[] {
-  const numbers = [...new Set([...matches.map((m) => m.round), ...byes.map((b) => b.round)])].sort((a, b) => a - b);
-  const totalRounds = matches.filter((m) => m.bracket !== "third").reduce((max, m) => Math.max(max, m.round), 0);
-  return numbers.map((round) => {
-    const roundMatches = matches
-      .filter((m) => m.round === round)
-      .sort((a, b) => Number(a.bracket === "third") - Number(b.bracket === "third") || a.position - b.position);
-    let name: string;
-    if (tournament.format === "single_elimination") name = bracketRoundName(round, totalRounds);
-    else if (tournament.format === "round_robin") name = `Тур ${round}`;
-    else name = `Раунд ${round}`;
-    return {
-      round,
-      name,
-      matches: roundMatches,
-      byes: byes.filter((b) => b.round === round).map((b) => b.playerId),
-      complete: roundMatches.length > 0 && roundMatches.every((m) => m.status !== "scheduled"),
-    };
+  // Последний круг основной сетки — финал; утешительный финал играется в том же круге.
+  const finalRound = matches.filter((m) => m.bracket === "main").reduce((max, m) => Math.max(max, m.round), 0);
+  return STAGES.flatMap((stage) => {
+    const own = matches.filter((m) => stageOf(m) === stage);
+    const ownByes = stage === "league" ? byes : [];
+    const numbers = [...new Set([...own.map((m) => m.round), ...ownByes.map((b) => b.round)])].sort((a, b) => a - b);
+    return numbers.map((round) => {
+      const roundMatches = own
+        .filter((m) => m.round === round)
+        .sort((a, b) => Number(a.bracket === "third") - Number(b.bracket === "third") || a.position - b.position);
+      let name: string;
+      if (stage === "playoff") name = bracketRoundName(round, finalRound);
+      else if (stage === "consolation") name = consolationRoundName(round, finalRound);
+      else if (tournament.format === "americano") name = `Раунд ${round}`;
+      else name = `Тур ${round}`;
+      return {
+        key: `${stage}-${round}`,
+        stage,
+        round,
+        name,
+        matches: roundMatches,
+        byes: ownByes.filter((b) => b.round === round).map((b) => b.playerId),
+        complete: roundMatches.length > 0 && roundMatches.every((m) => m.status !== "scheduled"),
+      };
+    });
   });
 }
 
@@ -147,7 +184,8 @@ function buildAwards(
       const prev = placed[i - 1];
       placed.push({ place: prev && prev.row.rank === row.rank ? prev.place : i + 1, row });
     });
-    if (tournament.format === "single_elimination" && placed[0].row.rank !== 1) return null;
+    // Там, где есть сетка, победитель появляется только после финала.
+    if (hasBracket(tournament.format) && placed[0].row.rank !== 1) return null;
     return {
       kind,
       title,
@@ -184,9 +222,24 @@ function buildDivision(
   const real = ordered.filter((m) => m.status !== "bye");
 
   let standings: StandingRow[];
+  let groups: GroupView[] = [];
   if (tournament.format === "americano") standings = americanoStandings(competitors, ordered, byes);
   else if (tournament.format === "round_robin") standings = roundRobinStandings(competitors, ordered);
-  else standings = eliminationStandings(competitors, ordered);
+  else if (tournament.format === "groups_playoff") {
+    const advance = division.advance ?? 2;
+    const result = groupsPlayoffStandings(competitors, ordered, advance);
+    standings = result.overall;
+    groups = result.groups.map((g) => ({
+      ...g,
+      name: groupName(g.group),
+      passing: g.rows.some((r) => r.played > 0)
+        ? g.rows
+            .filter((r) => !r.competitor.withdrawn)
+            .slice(0, advance)
+            .map((r) => r.competitor.entryId)
+        : [],
+    }));
+  } else standings = eliminationStandings(competitors, ordered);
 
   const completed = real.filter(isPlayed);
   const pending = real.filter((m) => m.status === "scheduled");
@@ -199,6 +252,7 @@ function buildDivision(
     matches: ordered,
     rounds,
     standings,
+    groups,
     awards: buildAwards(tournament, standings, playersById, completed.length > 0),
     totalMatches: real.length,
     completedMatches: completed.length,

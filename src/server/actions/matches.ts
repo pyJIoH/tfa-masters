@@ -3,6 +3,7 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { matches, tournaments, type SetScore } from "@/db/schema";
+import { hasBracket } from "@/lib/labels";
 import { checkScore, MATCH_FORMATS } from "@/lib/scoring";
 import { canScore, getAccess } from "../auth";
 import { adminAction, guardedAction, UserError } from "../result";
@@ -58,13 +59,13 @@ export async function saveScore(matchId: number, sets: SetScore[]) {
           updatedAt: now(),
         })
         .where(eq(matches.id, matchId));
-      if (tournament.format === "single_elimination") await syncBracket(tx, match.divisionId);
+      if (hasBracket(tournament.format)) await syncBracket(tx, match.divisionId);
     });
     return undefined;
   });
 }
 
-/** Победа без игры (неявка соперника) — для кругового турнира и плей-офф. */
+/** Победа без игры (неявка соперника) — для всех форматов, кроме американо. */
 export async function saveWalkover(matchId: number, winner: "A" | "B") {
   return guardedAction(async () => {
     const { db, match, tournament } = await loadMatch(matchId);
@@ -77,7 +78,7 @@ export async function saveWalkover(matchId: number, winner: "A" | "B") {
         .update(matches)
         .set({ sets: null, gamesA: 0, gamesB: 0, winner, status: "walkover", updatedAt: now() })
         .where(eq(matches.id, matchId));
-      if (tournament.format === "single_elimination") await syncBracket(tx, match.divisionId);
+      if (hasBracket(tournament.format)) await syncBracket(tx, match.divisionId);
     });
     return undefined;
   });
@@ -93,7 +94,7 @@ export async function clearScore(matchId: number) {
         .update(matches)
         .set({ sets: null, gamesA: null, gamesB: null, winner: null, status: "scheduled", updatedAt: now() })
         .where(eq(matches.id, matchId));
-      if (tournament.format === "single_elimination") await syncBracket(tx, match.divisionId);
+      if (hasBracket(tournament.format)) await syncBracket(tx, match.divisionId);
     });
     return undefined;
   });
@@ -103,9 +104,13 @@ export async function clearScore(matchId: number) {
 export async function cancelMatch(matchId: number) {
   return adminAction(async () => {
     const { db, match, tournament } = await loadMatch(matchId);
-    if (tournament.format === "single_elimination") throw new UserError("Матч сетки удалить нельзя.");
+    if (match.bracket !== null) throw new UserError("Матч сетки удалить нельзя.");
     if (match.status !== "scheduled") throw new UserError("Сначала сбросьте результат матча.");
-    await db.delete(matches).where(eq(matches.id, matchId));
+    await db.transaction(async (tx) => {
+      await tx.delete(matches).where(eq(matches.id, matchId));
+      // Без этого матча группа могла оказаться доигранной — тогда определяются вышедшие в плей-офф.
+      if (hasBracket(tournament.format)) await syncBracket(tx, match.divisionId);
+    });
     return undefined;
   });
 }

@@ -10,6 +10,7 @@ import {
   AWARD_LABEL,
   DIVISION_COLOR_CLASS,
   DIVISION_COLOR_LABEL,
+  hasBracket,
   NTRP_LEVELS,
   supportsGenderAwards,
   TOURNAMENT_KINDS,
@@ -23,6 +24,7 @@ const DEFAULT_FORMAT: Record<TournamentFormat, MatchFormatKey> = {
   americano: "short4",
   round_robin: "set6",
   single_elimination: "bo3_mtb",
+  groups_playoff: "set6",
 };
 
 // Ключи для категорий, добавленных в этой форме (только в браузере, по клику).
@@ -123,6 +125,7 @@ export function TournamentForm({
       noAd: draft.noAd,
       awards: draft.awards,
       thirdPlace: draft.thirdPlace,
+      consolation: draft.consolation,
       openScoring: draft.openScoring,
       divisions: draft.divisions.map((d) => ({
         id: d.id,
@@ -322,12 +325,21 @@ export function TournamentForm({
             </div>
           </div>
         )}
-        {kind.format === "single_elimination" && (
+        {hasBracket(kind.format) && (
           <Toggle
             checked={draft.thirdPlace}
             onChange={(v) => set("thirdPlace", v)}
             title="Матч за третье место"
             text="Проигравшие в полуфиналах играют между собой."
+            disabled={hasSchedule}
+          />
+        )}
+        {kind.format === "single_elimination" && (
+          <Toggle
+            checked={draft.consolation}
+            onChange={(v) => set("consolation", v)}
+            title="Утешительная сетка"
+            text="Проигравшие в первом круге играют свою сетку — у каждого будет минимум два матча."
             disabled={hasSchedule}
           />
         )}

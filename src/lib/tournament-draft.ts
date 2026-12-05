@@ -30,6 +30,7 @@ export type TournamentDraft = {
   noAd: boolean;
   awards: AwardMode;
   thirdPlace: boolean;
+  consolation: boolean;
   openScoring: boolean;
   divisions: DivisionDraft[];
 };
@@ -59,6 +60,7 @@ export function newTournamentDraft(date: string): TournamentDraft {
     noAd: true,
     awards: "overall",
     thirdPlace: false,
+    consolation: false,
     openScoring: true,
     divisions: [newDivisionDraft(0, "d0")],
   };
@@ -79,6 +81,7 @@ export function draftFromView(view: TournamentView): TournamentDraft {
     noAd: t.noAd,
     awards: t.awards,
     thirdPlace: t.thirdPlace,
+    consolation: t.consolation,
     openScoring: t.openScoring,
     divisions: view.divisions.map((d) => ({
       key: `d${d.division.id}`,

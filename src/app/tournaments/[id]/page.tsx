@@ -12,8 +12,10 @@ import { SchedulePanel } from "@/components/tournament/schedule-panel";
 import { Cups, StandingsTable } from "@/components/tournament/standings";
 import type { MatchItem, RoundItem, SideItem } from "@/components/tournament/types";
 import type { Match, Player, Tournament } from "@/db/schema";
-import type { Club, DivisionView, TournamentView } from "@/lib/club";
+import type { Club, DivisionView, RoundView, TournamentView } from "@/lib/club";
+import { consolationBracket } from "@/lib/brackets";
 import { cn, count, formatDateLong, formatNtrp, fullName, relativeDay, shortName } from "@/lib/format";
+import { groupLetter, playoffSlots, qualifierLabel } from "@/lib/groups";
 import { DIVISION_COLOR_CLASS, isIndividual, kindOf, rulesSummary } from "@/lib/labels";
 import { MATCH_FORMATS } from "@/lib/scoring";
 import { setTournamentStatus } from "@/server/actions/tournaments";
@@ -201,7 +203,13 @@ function Hero({ view, today }: { view: TournamentView; today: string }) {
           )}
         </dl>
         <div className="mt-5 flex flex-wrap gap-1.5">
-          {[kindOf(t).title, f.label, t.noAd ? "no-ad" : null, t.awards === "by_gender" ? "мужской и женский кубки" : null]
+          {[
+            kindOf(t).title,
+            f.label,
+            t.noAd ? "no-ad" : null,
+            t.awards === "by_gender" ? "мужской и женский кубки" : null,
+            t.consolation ? "утешительная сетка" : null,
+          ]
             .filter(Boolean)
             .map((chip) => (
               <span key={chip} className="rounded-full bg-white/12 px-2.5 py-1 text-xs font-semibold text-white/90">
@@ -326,30 +334,67 @@ function OrganizerBar({ view }: { view: TournamentView }) {
   );
 }
 
-function toSide(ids: (number | null)[], playersById: Map<number, Player>, seed?: number | null): SideItem {
+function toSide(
+  ids: (number | null)[],
+  playersById: Map<number, Player>,
+  seed: number | null | undefined,
+  placeholder: string | null,
+): SideItem {
   const people = ids.flatMap((id) => (id === null ? [] : (playersById.get(id) ?? [])));
-  return { ids: people.map((p) => p.id), names: people.map(shortName), seed: seed ?? null };
+  return { ids: people.map((p) => p.id), names: people.map(shortName), seed: seed ?? null, placeholder };
 }
 
-function toRounds(view: DivisionView, playersById: Map<number, Player>, hideUnplayed: boolean): RoundItem[] {
+/**
+ * Расписание для отрисовки. hideUnplayed — в завершённом турнире несыгранные матчи раундов
+ * не показываем (сетки показываем целиком). showSeeds — рядом с именем виден номер посева.
+ */
+function toRounds(
+  view: DivisionView,
+  playersById: Map<number, Player>,
+  hideUnplayed: boolean,
+  showSeeds: boolean,
+): RoundItem[] {
   const seedOf = new Map(view.entries.map((e) => [e.id, e.seed]));
+  const seed = (entryId: number | null) => (showSeeds && entryId !== null ? seedOf.get(entryId) : null);
+  // Группы + плей-офф: клетки первого круга сетки закреплены за местами в группах.
+  const { groupCount, advance } = view.division;
+  const slots = groupCount && advance ? playoffSlots(groupCount, advance) : [];
+  const opening = view.rounds.find((r) => r.stage === "playoff");
+  // Утешительная сетка: в какие матчи приходят проигравшие первого круга, а в какие — победители её же матчей.
+  const consolation = view.rounds.some((r) => r.stage === "consolation")
+    ? consolationBracket((opening?.matches ?? []).map((m) => m.status !== "bye"))
+    : [];
+  /** Кто окажется на этом месте, пока участник не определён. */
+  const awaited = (round: RoundView, m: Match, side: "a" | "b") => {
+    if (m.bracket === "third") return "проигравший в полуфинале";
+    if (m.bracket === "consolation") {
+      const feed = consolation.find((x) => x.round === m.round - (opening?.round ?? 0) && x.position === m.position)?.[side];
+      return feed?.from === "main" ? "проигравший в первом круге" : null;
+    }
+    if (round !== opening) return null;
+    const qualifier = slots[m.position]?.[side];
+    return qualifier ? qualifierLabel(qualifier) : null;
+  };
   return view.rounds
     .map((round) => {
       const matches: MatchItem[] = round.matches
-        .filter((m: Match) => !hideUnplayed || m.status !== "scheduled")
+        .filter((m: Match) => !hideUnplayed || round.stage !== "league" || m.status !== "scheduled")
         .map((m) => ({
           id: m.id,
           round: m.round,
           roundName: round.name,
           court: m.court,
           bracket: m.bracket,
+          group: m.groupNo === null ? null : groupLetter(m.groupNo),
           status: m.status,
           winner: m.winner,
           sets: m.sets,
-          a: toSide([m.a1, m.a2], playersById, m.entryA === null ? null : seedOf.get(m.entryA)),
-          b: toSide([m.b1, m.b2], playersById, m.entryB === null ? null : seedOf.get(m.entryB)),
+          a: toSide([m.a1, m.a2], playersById, seed(m.entryA), awaited(round, m, "a")),
+          b: toSide([m.b1, m.b2], playersById, seed(m.entryB), awaited(round, m, "b")),
         }));
       return {
+        key: round.key,
+        stage: round.stage,
         round: round.round,
         name: round.name,
         complete: round.complete,
@@ -379,8 +424,7 @@ function ScheduleTab({
   const t = view.tournament;
   const knockout = t.format === "single_elimination";
   const completed = t.status === "completed";
-  // В завершённом турнире несыгранные матчи не показываем (сетку показываем целиком).
-  const rounds = toRounds(division, club.playersById, completed && !knockout);
+  const rounds = toRounds(division, club.playersById, completed, knockout);
   const active = division.entries.filter((e) => !e.withdrawn).length;
   const canManage = access.admin && !completed;
 
@@ -420,6 +464,9 @@ function ScheduleTab({
               lockedRound={division.lockedRound}
               plannedRounds={division.division.rounds}
               completedMatches={division.completedMatches}
+              groupCount={division.division.groupCount}
+              advance={division.division.advance}
+              thirdPlace={t.thirdPlace}
             />
           </div>
         </details>
@@ -439,7 +486,6 @@ function ScheduleTab({
         <div className={cn("grid grid-cols-1 items-start gap-6", !knockout && "xl:grid-cols-[minmax(0,1fr)_22rem]")}>
           <ScheduleBoard
             rounds={rounds}
-            layout={knockout ? "bracket" : "rounds"}
             formatKey={t.matchFormat}
             americano={t.format === "americano"}
             canScore={scoring}
@@ -527,7 +573,11 @@ function TableLegend({ tournament }: { tournament: Tournament }) {
         ? "М — матчи, В — победы, П — поражения, ± — разница геймов. Очки — выигранные геймы. При равенстве очков выше тот, у кого лучше разница, затем — у кого больше побед."
         : tournament.format === "round_robin"
           ? "М — матчи, В — победы, П — поражения, ± — разница геймов. При равенстве побед у двоих решает личная встреча, далее — разница сетов и геймов."
-          : "Места определяются кругом сетки, в котором участник выбыл."}
+          : tournament.format === "groups_playoff"
+            ? "М — матчи, В — победы, П — поражения, ± — разница геймов. В группе при равенстве побед у двоих решает личная встреча, далее — разница сетов и геймов. Зелёным отмечены места, дающие выход в плей-офф. Итоговые места определяются по сетке; не вышедшие из групп делят места по занятому в группе."
+            : tournament.consolation
+              ? "Места определяются кругом сетки, в котором участник выбыл. Проигравшие в первом круге разыгрывают места между собой в утешительной сетке."
+              : "Места определяются кругом сетки, в котором участник выбыл."}
     </p>
   );
 }
@@ -567,6 +617,9 @@ function InfoTab({ view }: { view: TournamentView }) {
                       ? count(d.competitors.length, "участник", "участника", "участников")
                       : count(d.competitors.length, "пара", "пары", "пар")
                     : "состав собирается"}
+                  {d.division.groupCount !== null &&
+                    d.division.advance !== null &&
+                    ` · ${count(d.division.groupCount, "группа", "группы", "групп")}, в плей-офф — по ${d.division.advance}`}
                   {d.division.courts.length > 0 &&
                     ` · ${d.division.courts.length === 1 ? "корт" : "корты"} ${d.division.courts.join(", ")}`}
                 </span>

@@ -4,7 +4,8 @@ import { useState, useTransition } from "react";
 import { Check, Dices, Loader2, Minus, Plus, Shuffle } from "lucide-react";
 import type { TournamentFormat } from "@/db/schema";
 import { americanoPlan, matchesPerPlayer } from "@/lib/americano";
-import { count } from "@/lib/format";
+import { cn, count } from "@/lib/format";
+import { ADVANCE_OPTIONS, groupCountOptions, groupsPlan, qualifierLabel, recommendedGroups } from "@/lib/groups";
 import { generateSchedule, resetSchedule, type ScheduleOptions } from "@/server/actions/tournaments";
 import type { ActionResult } from "@/server/result";
 import { ActionButton } from "../confirm-action";
@@ -21,6 +22,11 @@ type Props = {
   lockedRound: number;
   plannedRounds: number | null;
   completedMatches: number;
+  /** Группы + плей-офф: как категория разбита сейчас (если жеребьёвка уже была). */
+  groupCount?: number | null;
+  advance?: number | null;
+  /** В плей-офф будет матч за третье место. */
+  thirdPlace?: boolean;
 };
 
 /** Примерное время раунда короткого сета, минут. */
@@ -74,27 +80,44 @@ export function SchedulePanel(props: Props) {
   }
 
   const minimum = 2;
-  const label = format === "round_robin" ? "расписание" : "сетку";
+  const label = format === "round_robin" ? "расписание" : format === "groups_playoff" ? "группы и сетку" : "сетку";
+  // Если результаты уже есть, новая жеребьёвка их удалит — сначала переспрашиваем.
+  const draw = (options: ScheduleOptions) => (completedMatches > 0 ? setConfirmReset({ ...options, reset: true }) : run(options));
   return (
     <div className="space-y-4">
-      <p className="text-muted text-sm leading-relaxed">
-        {format === "round_robin"
-          ? "Каждый участник сыграет с каждым. Порядок туров определяется жребием."
-          : "Сетка на выбывание. Если участников не 4, 8 или 16 — сильнейшие по посеву проходят первый круг без игры."}
-      </p>
-      {format === "single_elimination" && <SeedingChoice disabled={pending} onPick={(seeding) => (completedMatches > 0 ? setConfirmReset({ seeding, reset: true }) : run({ seeding }))} hasSchedule={hasSchedule} enough={activeCount >= minimum} />}
-      {format === "round_robin" && (
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={pending || activeCount < minimum}
-          onClick={() => (completedMatches > 0 ? setConfirmReset({ reset: true }) : run({}))}
-        >
-          {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Dices className="size-4" aria-hidden />}
-          {hasSchedule ? "Провести жеребьёвку заново" : "Составить расписание"}
-        </button>
+      {format === "groups_playoff" ? (
+        <GroupsSetup
+          activeCount={activeCount}
+          hasSchedule={hasSchedule}
+          pending={pending}
+          plannedGroups={props.groupCount ?? null}
+          plannedAdvance={props.advance ?? null}
+          thirdPlace={props.thirdPlace ?? false}
+          onDraw={draw}
+        />
+      ) : (
+        <>
+          <p className="text-muted text-sm leading-relaxed">
+            {format === "round_robin"
+              ? "Каждый участник сыграет с каждым. Порядок туров определяется жребием."
+              : "Сетка на выбывание. Если участников не 4, 8 или 16 — сильнейшие по посеву проходят первый круг без игры."}
+          </p>
+          {format === "single_elimination" && (
+            <SeedingChoice
+              disabled={pending || activeCount < minimum}
+              onPick={(seeding) => draw({ seeding })}
+              label={hasSchedule ? "Пересоздать: посев по рейтингу" : "Сетка с посевом по рейтингу"}
+            />
+          )}
+          {format === "round_robin" && (
+            <button type="button" className="btn btn-primary" disabled={pending || activeCount < minimum} onClick={() => draw({})}>
+              {pending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Dices className="size-4" aria-hidden />}
+              {hasSchedule ? "Провести жеребьёвку заново" : "Составить расписание"}
+            </button>
+          )}
+          {activeCount < minimum && <p className="text-muted text-sm">Нужно минимум 2 участника.</p>}
+        </>
       )}
-      {activeCount < minimum && <p className="text-muted text-sm">Нужно минимум 2 участника.</p>}
       <ErrorNote>{error}</ErrorNote>
       <DoneNote show={done && !pending} />
       {resetButton}
@@ -133,24 +156,145 @@ function DoneNote({ show }: { show: boolean }) {
 function SeedingChoice({
   onPick,
   disabled,
-  hasSchedule,
-  enough,
+  label,
 }: {
   onPick: (seeding: "rating" | "random") => void;
   disabled: boolean;
-  hasSchedule: boolean;
-  enough: boolean;
+  /** Подпись главной кнопки — жеребьёвки с посевом по рейтингу. */
+  label: string;
 }) {
   return (
     <div className="flex flex-wrap gap-2">
-      <button type="button" className="btn btn-primary" disabled={disabled || !enough} onClick={() => onPick("rating")}>
+      <button type="button" className="btn btn-primary" disabled={disabled} onClick={() => onPick("rating")}>
         <Dices className="size-4" aria-hidden />
-        {hasSchedule ? "Пересоздать: посев по рейтингу" : "Сетка с посевом по рейтингу"}
+        {label}
       </button>
-      <button type="button" className="btn btn-outline" disabled={disabled || !enough} onClick={() => onPick("random")}>
+      <button type="button" className="btn btn-outline" disabled={disabled} onClick={() => onPick("random")}>
         <Shuffle className="size-4" aria-hidden />
         Случайная жеребьёвка
       </button>
+    </div>
+  );
+}
+
+/** Размеры неравных групп: «5 и 4 участника», «4, 3 и 3 участника». */
+function sizesText(sizes: number[]): string {
+  const last = sizes[sizes.length - 1];
+  return `${sizes.slice(0, -1).join(", ")} и ${count(last, "участник", "участника", "участников")}`;
+}
+
+/** Какие круги будут в плей-офф при таком числе кругов. */
+const PLAYOFF_STAGES = ["", "сразу финал", "полуфиналы и финал", "четвертьфиналы, полуфиналы и финал", "1/8 финала и дальше до финала"];
+
+function Choice<T extends number>({
+  label,
+  options,
+  value,
+  onChange,
+  render,
+}: {
+  label: string;
+  options: readonly T[];
+  value: T;
+  onChange: (value: T) => void;
+  render: (option: T) => string;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label={label}>
+      <span className="mr-1 text-sm font-semibold">{label}</span>
+      {options.map((option) => (
+        <button
+          key={option}
+          type="button"
+          role="radio"
+          aria-checked={option === value}
+          onClick={() => onChange(option)}
+          className={cn(
+            "min-h-11 min-w-11 rounded-xl border px-3.5 text-sm font-semibold transition",
+            option === value ? "border-brand bg-brand text-brand-ink" : "border-line hover:border-brand/50",
+          )}
+        >
+          {render(option)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Группы + плей-офф: сколько групп и сколько участников выходит из каждой. */
+function GroupsSetup({
+  activeCount,
+  hasSchedule,
+  pending,
+  plannedGroups,
+  plannedAdvance,
+  thirdPlace,
+  onDraw,
+}: {
+  activeCount: number;
+  hasSchedule: boolean;
+  pending: boolean;
+  plannedGroups: number | null;
+  plannedAdvance: number | null;
+  thirdPlace: boolean;
+  onDraw: (options: ScheduleOptions) => void;
+}) {
+  const options = groupCountOptions(activeCount);
+  const [groups, setGroups] = useState(
+    plannedGroups !== null && options.includes(plannedGroups) ? plannedGroups : recommendedGroups(activeCount),
+  );
+  const [advance, setAdvance] = useState<number>(plannedAdvance ?? 2);
+
+  if (options.length === 0) {
+    return (
+      <p className="text-muted text-sm leading-relaxed">
+        Для групп нужно минимум 6 участников — две группы по три; сейчас {activeCount}. Добавьте участников на вкладке
+        «Участники». Для небольшого состава лучше подойдёт круговой турнир.
+      </p>
+    );
+  }
+
+  const plan = groupsPlan(activeCount, groups, advance);
+  const equal = plan.sizes.every((n) => n === plan.sizes[0]);
+  const playoffMatches = plan.playoffMatches + (thirdPlace && plan.playoffRounds >= 2 ? 1 : 0);
+
+  return (
+    <div className="space-y-4">
+      <p className="text-muted text-sm leading-relaxed">
+        Сначала группы: в каждой все играют со всеми. Затем лучшие из групп выходят в сетку плей-офф — она заполнится сама,
+        когда группы будут доиграны.
+      </p>
+      <Choice label="Групп" options={options} value={groups} onChange={setGroups} render={String} />
+      <Choice
+        label="Из группы выходят"
+        options={ADVANCE_OPTIONS}
+        value={advance}
+        onChange={setAdvance}
+        render={(n) => (n === 1 ? "только победитель" : "двое лучших")}
+      />
+      <p className="text-sm leading-relaxed">
+        <span className="font-bold">
+          {count(groups, "группа", "группы", "групп")}{" "}
+          {equal
+            ? `по ${count(plan.sizes[0], "участнику", "участника", "участников")}`
+            : `— ${sizesText(plan.sizes)}`}
+          .
+        </span>{" "}
+        <span className="text-muted">
+          В плей-офф выходят {plan.qualifiers}: {PLAYOFF_STAGES[plan.playoffRounds] ?? "сетка на выбывание"}.
+          {plan.byes.length > 0 && ` Первый круг без игры проходят: ${plan.byes.map(qualifierLabel).join(", ")}.`} Всего
+          матчей: {plan.groupMatches} в группах и {playoffMatches} в плей-офф.
+        </span>
+      </p>
+      <SeedingChoice
+        disabled={pending}
+        onPick={(seeding) => onDraw({ seeding, groups, advance })}
+        label={hasSchedule ? "Пересоздать: посев по рейтингу" : "Группы с посевом по рейтингу"}
+      />
+      <p className="text-muted text-[13px] leading-relaxed">
+        При посеве по рейтингу сильнейшие расходятся по разным группам. Соперники по группе в плей-офф попадают в разные
+        половины сетки.
+      </p>
     </div>
   );
 }

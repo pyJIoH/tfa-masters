@@ -74,3 +74,46 @@ export function bracketRoundName(round: number, totalRounds: number): string {
   if (fromEnd === 1) return "Полуфинал";
   return `1/${2 ** fromEnd} финала`;
 }
+
+/** Название круга утешительной сетки: «Утешительный финал», «Утешительный полуфинал» … */
+export function consolationRoundName(round: number, totalRounds: number): string {
+  const fromEnd = totalRounds - round;
+  if (fromEnd === 0) return "Утешительный финал";
+  if (fromEnd === 1) return "Утешительный полуфинал";
+  return `Утешительная сетка, 1/${2 ** fromEnd}`;
+}
+
+/** Откуда приходит участник матча утешительной сетки. */
+export type ConsolationFeed =
+  /** Проигравший матча первого круга основной сетки. */
+  | { from: "main"; position: number }
+  /** Победитель предыдущего матча утешительной сетки. */
+  | { from: "consolation"; round: number; position: number };
+
+export type ConsolationMatch = { round: number; position: number; a: ConsolationFeed; b: ConsolationFeed };
+
+/**
+ * Утешительная сетка для проигравших в первом круге.
+ * real[p] — в p-м матче первого круга основной сетки играют двое (а не «проход без игры»).
+ * Возвращает только матчи, где действительно встретятся двое: если соперника нет,
+ * участник сразу переходит в следующий круг. Круги нумеруются с 1.
+ */
+export function consolationBracket(real: readonly boolean[]): ConsolationMatch[] {
+  let level: (ConsolationFeed | null)[] = real.map((played, position) => (played ? { from: "main", position } : null));
+  const out: ConsolationMatch[] = [];
+  for (let round = 1; level.length > 1; round++) {
+    const next: (ConsolationFeed | null)[] = [];
+    for (let position = 0; position < level.length / 2; position++) {
+      const a = level[2 * position];
+      const b = level[2 * position + 1];
+      if (a && b) {
+        out.push({ round, position, a, b });
+        next.push({ from: "consolation", round, position });
+      } else {
+        next.push(a ?? b);
+      }
+    }
+    level = next;
+  }
+  return out;
+}

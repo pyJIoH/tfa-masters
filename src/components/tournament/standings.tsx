@@ -49,27 +49,38 @@ function Competitor({
   );
 }
 
-/** Таблица результатов категории. */
-export function StandingsTable({
-  tournament,
-  view,
-  playersById,
-  compact = false,
-}: {
-  tournament: Tournament;
-  view: DivisionView;
-  playersById: Map<number, Player>;
-  /** Короткий вид для боковой колонки. */
-  compact?: boolean;
-}) {
-  const americano = tournament.format === "americano";
-  const knockout = tournament.format === "single_elimination";
-  const multiSet = MATCH_FORMATS[tournament.matchFormat].bestOf === 3;
-  const leaders = new Map<number, Award["kind"]>();
-  for (const award of view.awards) for (const w of award.winners) leaders.set(w.competitor.entryId, award.kind);
-  const final = tournament.status === "completed";
-  const started = view.completedMatches > 0;
+/** Вид таблицы: личный зачёт американо, круговой турнир (или группа), итог сетки. */
+type TableStyle = "americano" | "league" | "knockout";
 
+function Table({
+  rows,
+  style,
+  pairs,
+  multiSet,
+  started,
+  final,
+  leaders,
+  passing,
+  playersById,
+  compact,
+}: {
+  rows: StandingRow[];
+  style: TableStyle;
+  /** Участники — постоянные пары. */
+  pairs: boolean;
+  multiSet: boolean;
+  /** Уже есть сыгранные матчи — места можно показывать. */
+  started: boolean;
+  /** Турнир завершён. */
+  final: boolean;
+  /** Победители (или лидеры) — с кубком. */
+  leaders?: Map<number, Award["kind"]>;
+  /** Занимают места, дающие выход в плей-офф. */
+  passing?: Set<number>;
+  playersById: Map<number, Player>;
+  compact: boolean;
+}) {
+  const knockout = style === "knockout";
   // Колонка с именем забирает всё свободное место, числовые — ровно по содержимому.
   const cell = "px-2 py-2.5 whitespace-nowrap first:pl-4 last:pr-4";
   const th = `${cell} text-right font-bold`;
@@ -87,7 +98,7 @@ export function StandingsTable({
               №
             </th>
             <th scope="col" className={cn(thLeft, "w-full")}>
-              {isIndividual(tournament) ? "Игрок" : "Пара"}
+              {pairs ? "Пара" : "Игрок"}
             </th>
             <th scope="col" className={th} title="Сыграно матчей">
               М
@@ -114,13 +125,14 @@ export function StandingsTable({
               </th>
             )}
             <th scope="col" className={th}>
-              {americano ? "Очки" : knockout ? "Победы" : "Победы"}
+              {style === "americano" ? "Очки" : "Победы"}
             </th>
           </tr>
         </thead>
         <tbody className="divide-line divide-y">
-          {view.standings.map((row) => {
-            const kind = leaders.get(row.competitor.entryId);
+          {rows.map((row) => {
+            const kind = leaders?.get(row.competitor.entryId);
+            const passes = passing?.has(row.competitor.entryId) ?? false;
             const place = knockout ? (row.placeLabel ?? "—") : started ? row.rank : "—";
             return (
               <tr key={row.competitor.entryId} className={cn(row.competitor.withdrawn && "opacity-55")}>
@@ -128,8 +140,9 @@ export function StandingsTable({
                   <span
                     className={cn(
                       "num grid h-7 min-w-7 place-items-center rounded-lg px-1 text-[13px] font-semibold",
-                      kind && started ? "bg-gold-soft text-gold" : "text-muted",
+                      kind && started ? "bg-gold-soft text-gold" : passes ? "bg-brand-soft text-brand" : "text-muted",
                     )}
+                    title={passes ? "Выходит в плей-офф" : undefined}
                   >
                     {place}
                   </span>
@@ -161,17 +174,72 @@ export function StandingsTable({
                 {!knockout && (
                   <td className={cn(td, "num text-muted")}>{formatSigned(row.gamesFor - row.gamesAgainst)}</td>
                 )}
-                <td className={cn(td, "num text-base font-semibold")}>{americano ? row.points : row.wins}</td>
+                <td className={cn(td, "num text-base font-semibold")}>{style === "americano" ? row.points : row.wins}</td>
               </tr>
             );
           })}
         </tbody>
       </table>
-      {view.standings.length === 0 && (
-        <p className="text-muted px-4 py-8 text-center text-sm">В категории пока нет участников.</p>
-      )}
+      {rows.length === 0 && <p className="text-muted px-4 py-8 text-center text-sm">В категории пока нет участников.</p>}
     </div>
   );
+}
+
+/** Таблица результатов категории; в формате «группы + плей-офф» — таблицы групп и итоговые места. */
+export function StandingsTable({
+  tournament,
+  view,
+  playersById,
+  compact = false,
+}: {
+  tournament: Tournament;
+  view: DivisionView;
+  playersById: Map<number, Player>;
+  /** Короткий вид для боковой колонки. */
+  compact?: boolean;
+}) {
+  const leaders = new Map<number, Award["kind"]>();
+  for (const award of view.awards) for (const w of award.winners) leaders.set(w.competitor.entryId, award.kind);
+  const common = {
+    pairs: !isIndividual(tournament),
+    multiSet: MATCH_FORMATS[tournament.matchFormat].bestOf === 3,
+    final: tournament.status === "completed",
+    playersById,
+    compact,
+  };
+  const heading = "font-display flex items-baseline gap-2 text-sm font-semibold";
+
+  if (view.groups.length > 0) {
+    return (
+      <div className="space-y-5">
+        {view.groups.map((group) => (
+          <section key={group.group} className="space-y-2">
+            <h4 className={heading}>
+              {group.name}
+              {group.complete && <span className="text-muted text-xs font-medium">доиграна</span>}
+            </h4>
+            <Table
+              {...common}
+              rows={group.rows}
+              style="league"
+              started={group.rows.some((r) => r.played > 0)}
+              passing={new Set(group.passing)}
+            />
+          </section>
+        ))}
+        {!compact && (
+          <section className="space-y-2">
+            <h4 className={heading}>Итоговые места</h4>
+            <Table {...common} rows={view.standings} style="knockout" started={view.completedMatches > 0} leaders={leaders} />
+          </section>
+        )}
+      </div>
+    );
+  }
+
+  const style: TableStyle =
+    tournament.format === "americano" ? "americano" : tournament.format === "round_robin" ? "league" : "knockout";
+  return <Table {...common} rows={view.standings} style={style} started={view.completedMatches > 0} leaders={leaders} />;
 }
 
 /** Кубки категории: победители (или лидеры, пока турнир идёт). */

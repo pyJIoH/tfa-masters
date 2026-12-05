@@ -16,12 +16,12 @@ import {
   type Match,
   type TournamentStatus,
 } from "@/db/schema";
-import { isIndividual, supportsGenderAwards, TOURNAMENT_KINDS } from "@/lib/labels";
+import { hasBracket, isIndividual, supportsGenderAwards, TOURNAMENT_KINDS } from "@/lib/labels";
 import { mulberry32, randomSeed, shuffle } from "@/lib/rng";
 import { MATCH_FORMATS } from "@/lib/scoring";
 import { getClub } from "../data";
 import { adminAction, UserError } from "../result";
-import { buildBracket, buildRoundRobin, clearSchedule, rebuildAmericano } from "../schedule";
+import { buildBracket, buildGroups, buildRoundRobin, clearSchedule, rebuildAmericano, syncBracket } from "../schedule";
 
 const isPlayed = (m: Pick<Match, "status">) => m.status === "completed" || m.status === "walkover";
 
@@ -52,6 +52,7 @@ const tournamentSchema = z.object({
   noAd: z.boolean(),
   awards: z.enum(AWARD_MODES),
   thirdPlace: z.boolean(),
+  consolation: z.boolean(),
   openScoring: z.boolean(),
   divisions: z.array(divisionSchema).min(1, "Добавьте хотя бы одну категорию").max(8),
 });
@@ -79,7 +80,8 @@ export async function saveTournament(input: TournamentInput) {
       matchFormat: data.matchFormat,
       noAd: data.noAd,
       awards: supportsGenderAwards(kind) ? data.awards : ("overall" as const),
-      thirdPlace: kind.format === "single_elimination" && data.thirdPlace,
+      thirdPlace: hasBracket(kind.format) && data.thirdPlace,
+      consolation: kind.format === "single_elimination" && data.consolation,
       openScoring: data.openScoring,
     };
 
@@ -269,6 +271,8 @@ export async function setEntryWithdrawn(entryId: number, withdrawn: boolean) {
     await db.transaction(async (tx) => {
       await tx.update(entries).set({ withdrawn }).where(eq(entries.id, entryId));
       if (ctx.tournament.format === "americano") await afterRosterChange(ctx, tx);
+      // Снявшийся не выходит из группы — его место в плей-офф занимает следующий.
+      else if (ctx.tournament.format === "groups_playoff") await syncBracket(tx, entry.divisionId);
     });
     return undefined;
   });
@@ -279,8 +283,12 @@ export async function setEntryWithdrawn(entryId: number, withdrawn: boolean) {
 export type ScheduleOptions = {
   /** Американо: сколько всего раундов. */
   rounds?: number;
-  /** Плей-офф: посев по рейтингу или случайный. */
+  /** Плей-офф и группы: посев по рейтингу или случайный. */
   seeding?: "rating" | "random";
+  /** Группы + плей-офф: число групп. */
+  groups?: number;
+  /** Группы + плей-офф: сколько участников выходит из каждой группы. */
+  advance?: number;
   /** Удалить уже внесённые результаты и составить всё заново. */
   reset?: boolean;
 };
@@ -325,6 +333,12 @@ export async function generateSchedule(divisionId: number, options: ScheduleOpti
       };
       seeded = seeded.sort((a, b) => strength(b) - strength(a));
     }
+    if (tournament.format === "groups_playoff") {
+      const groups = Math.round(Number(options.groups));
+      const advance = Math.round(Number(options.advance));
+      await ctx.db.transaction(async (tx) => buildGroups(tx, tournament, division, seeded, byRating, { groups, advance }));
+      return undefined;
+    }
     await ctx.db.transaction(async (tx) => buildBracket(tx, tournament, division, seeded, byRating));
     return undefined;
   });
@@ -335,7 +349,7 @@ export async function resetSchedule(divisionId: number) {
     const ctx = await loadDivision(divisionId);
     await ctx.db.transaction(async (tx) => {
       await clearSchedule(tx, divisionId);
-      await tx.update(divisions).set({ rounds: null }).where(eq(divisions.id, divisionId));
+      await tx.update(divisions).set({ rounds: null, groupCount: null, advance: null }).where(eq(divisions.id, divisionId));
     });
     return undefined;
   });

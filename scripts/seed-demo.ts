@@ -20,7 +20,7 @@ import {
 } from "@/db/schema";
 import { mulberry32 } from "@/lib/rng";
 import { MATCH_FORMATS, summarizeScore } from "@/lib/scoring";
-import { buildBracket, buildRoundRobin, rebuildAmericano, syncBracket } from "@/server/schedule";
+import { buildBracket, buildGroups, buildRoundRobin, rebuildAmericano, syncBracket } from "@/server/schedule";
 import { DECEMBER_CUP, DECEMBER_CUP_DIVISIONS } from "./seed";
 
 const url = databaseUrl();
@@ -264,7 +264,66 @@ async function main() {
     }
   }
 
-  console.log(`Демо-база готова: ${url} — ${created.length} игроков, 4 турнира.`);
+  // Новые турниры добавляются в конец: так результаты предыдущих (они случайные) не меняются.
+
+  // --- 5. Одиночный турнир «группы + плей-офф» (завершён) ---
+  {
+    const [t] = await db
+      .insert(tournaments)
+      .values({
+        name: "Ноябрьский мастерс",
+        date: "2026-11-28",
+        startTime: "10:00",
+        location: "NMAC Tennis Courts",
+        description: "Две группы по четыре, двое лучших из каждой выходят в полуфинал.",
+        format: "groups_playoff",
+        discipline: "singles",
+        matchFormat: "set6",
+        noAd: false,
+        awards: "overall",
+        thirdPlace: true,
+        status: "completed",
+        completedAt: "2026-11-28T16:00:00.000Z",
+      })
+      .returning();
+    const d = await addDivision(db, t.id, { name: "Основная", color: "orange", courts: ["1", "2"], sortOrder: 0 });
+    const list = await addEntries(db, d, upper.slice(0, 8).map((p) => [p]));
+    const seeded = [...list].sort((x, y) => strength([y.player1Id]) - strength([x.player1Id]));
+    await db.transaction(async (tx) => buildGroups(tx, t, d, seeded, true, { groups: 2, advance: 2 }, 31));
+    // Три тура в группах, затем полуфиналы и финал: после каждого круга сетка заполняется сама.
+    for (let round = 3; round <= 5; round++) {
+      await playAll(db, d.id, "set6", round);
+      await db.transaction(async (tx) => syncBracket(tx, d.id));
+    }
+  }
+
+  // --- 6. Одиночный плей-офф с утешительной сеткой (предстоит, жеребьёвка проведена) ---
+  {
+    const [t] = await db
+      .insert(tournaments)
+      .values({
+        name: "Новогодний турнир",
+        date: "2026-12-26",
+        startTime: "11:00",
+        location: "NMAC Tennis Courts",
+        description: "Игра на вылет, но домой после первого поражения никто не уезжает: есть утешительная сетка.",
+        format: "single_elimination",
+        discipline: "singles",
+        matchFormat: "pro8",
+        noAd: true,
+        awards: "overall",
+        thirdPlace: true,
+        consolation: true,
+        status: "upcoming",
+      })
+      .returning();
+    const d = await addDivision(db, t.id, { name: "Основная сетка", color: "red", courts: ["1", "2"], sortOrder: 0 });
+    const list = await addEntries(db, d, lower.slice(0, 8).map((p) => [p]));
+    const seeded = [...list].sort((x, y) => strength([y.player1Id]) - strength([x.player1Id]));
+    await db.transaction(async (tx) => buildBracket(tx, t, d, seeded, true));
+  }
+
+  console.log(`Демо-база готова: ${url} — ${created.length} игроков, 6 турниров.`);
 }
 
 main()

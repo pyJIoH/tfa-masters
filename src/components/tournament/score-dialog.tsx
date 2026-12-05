@@ -191,9 +191,8 @@ export function ScoreDialog({
   formatKey,
   americano,
   isAdmin,
-  layout,
   onClose,
-}: Pick<BoardProps, "formatKey" | "americano" | "isAdmin" | "layout"> & { match: MatchItem; onClose: () => void }) {
+}: Pick<BoardProps, "formatKey" | "americano" | "isAdmin"> & { match: MatchItem; onClose: () => void }) {
   const format = MATCH_FORMATS[formatKey];
   const single = format.bestOf === 1;
   const [pending, startTransition] = useTransition();
@@ -246,6 +245,7 @@ export function ScoreDialog({
       title="Счёт матча"
       description={
         <>
+          {match.group ? `Группа ${match.group} · ` : ""}
           {match.bracket === "third" ? "Матч за 3-е место" : match.roundName}
           {match.court ? ` · корт ${match.court}` : ""} · {format.label.toLowerCase()}
         </>
@@ -296,7 +296,7 @@ export function ScoreDialog({
               Сбросить результат
             </button>
           )}
-          {isAdmin && !hasResult && layout === "rounds" && (
+          {isAdmin && !hasResult && match.bracket === null && (
             <button
               type="button"
               className="text-danger font-semibold"
