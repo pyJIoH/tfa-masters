@@ -1,38 +1,11 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { Check, Coffee, PencilLine } from "lucide-react";
 import { cn } from "@/lib/format";
+import { useMe } from "../use-me";
 import { ScoreDialog } from "./score-dialog";
 import type { BoardProps, MatchItem, RoundItem, SideItem } from "./types";
-
-// --- «Мои матчи»: выбор игрока хранится в браузере ---
-const ME_KEY = "tfa:me";
-const ME_EVENT = "tfa:me-change";
-
-function subscribeMe(callback: () => void) {
-  window.addEventListener("storage", callback);
-  window.addEventListener(ME_EVENT, callback);
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener(ME_EVENT, callback);
-  };
-}
-
-function useMe(): [number | null, (id: number | null) => void] {
-  const raw = useSyncExternalStore(
-    subscribeMe,
-    () => window.localStorage.getItem(ME_KEY),
-    () => null,
-  );
-  const set = (id: number | null) => {
-    if (id === null) window.localStorage.removeItem(ME_KEY);
-    else window.localStorage.setItem(ME_KEY, String(id));
-    window.dispatchEvent(new Event(ME_EVENT));
-  };
-  const parsed = raw === null ? null : Number(raw);
-  return [parsed !== null && Number.isInteger(parsed) ? parsed : null, set];
-}
 
 const includes = (match: MatchItem, id: number | null) =>
   id !== null && (match.a.ids.includes(id) || match.b.ids.includes(id));
@@ -299,7 +272,7 @@ export function ScheduleBoard(props: BoardProps) {
   const [me, setMe] = useMe();
   const [activeId, setActiveId] = useState<number | null>(null);
 
-  const meHere = me !== null && people.some((p) => p.id === me) ? me : null;
+  const meHere = me != null && people.some((p) => p.id === me) ? me : null;
   const all = rounds.flatMap((r) => r.matches);
   const active = activeId === null ? null : (all.find((m) => m.id === activeId) ?? null);
   const canEdit = (m: MatchItem) => canScore && m.status !== "bye" && m.a.ids.length > 0 && m.b.ids.length > 0;

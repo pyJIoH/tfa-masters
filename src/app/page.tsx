@@ -1,11 +1,27 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowRight, CalendarDays, Clock, MapPin, Trophy, UserPlus, Users } from "lucide-react";
-import { Avatar, CourtArt, DivisionDot, LevelBadge, SectionTitle, StatusBadge } from "@/components/bits";
-import { TournamentCard } from "@/components/tournament-card";
-import { competitorLabel, featuredTournament, type Club, type TournamentView } from "@/lib/club";
-import { cn, count, formatDateLong, formatSigned, fullName, plural, relativeDay } from "@/lib/format";
-import { CLUB_NAME, kindOf } from "@/lib/labels";
+import { ArrowRight, CalendarDays, UserPlus, Users } from "lucide-react";
+import { AutoRefresh } from "@/components/auto-refresh";
+import { SectionTitle } from "@/components/bits";
+import {
+  ClubFigures,
+  HomeGrid,
+  LatestResults,
+  LatestWinners,
+  LiveStandings,
+  OtherTournaments,
+  Participants,
+  RatingLeaders,
+  RatingRisers,
+  type HomeBlock,
+} from "@/components/home/blocks";
+import { CourtsNow } from "@/components/home/courts-now";
+import { FeaturedHero, WelcomeHero } from "@/components/home/hero";
+import { MeHighlight } from "@/components/home/me-highlight";
+import { MyNextMatch } from "@/components/home/my-next-match";
+import { featuredTournament, type Club, type TournamentView } from "@/lib/club";
+import { cn } from "@/lib/format";
+import { divisionsNow, nextMatches, ratingRisers } from "@/lib/home";
 import { getAccess } from "@/server/auth";
 import { getClub } from "@/server/data";
 import { today as getToday } from "@/server/now";
@@ -20,18 +36,27 @@ export default function HomePage() {
 
 function HomeSkeleton() {
   return (
-    <div className="space-y-6" aria-busy="true" aria-label="Загрузка">
-      <div className="skeleton h-72 rounded-3xl" />
-      <div className="grid grid-cols-3 gap-3">
-        <div className="skeleton h-24" />
-        <div className="skeleton h-24" />
-        <div className="skeleton h-24" />
+    <div className="space-y-8" aria-busy="true" aria-label="Загрузка">
+      <div className="skeleton h-64 rounded-3xl" />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="space-y-4">
+          <div className="skeleton h-32" />
+          <div className="skeleton h-72" />
+        </div>
+        <div className="hidden space-y-4 lg:block">
+          <div className="skeleton h-96" />
+        </div>
       </div>
-      <div className="skeleton h-48" />
     </div>
   );
 }
 
+/**
+ * Главная меняется вместе с жизнью клуба:
+ * — турнир идёт: ваш следующий матч, что сейчас на кортах, текущая таблица;
+ * — турнир скоро: кто записался, стартовые пары, итоги прошлого турнира;
+ * — турниров не намечено: итоги последнего турнира, рейтинг и его движение.
+ */
 async function Home() {
   const [club, access, today] = await Promise.all([getClub(), getAccess(), getToday()]);
   const featured = featuredTournament(club);
@@ -42,201 +67,116 @@ async function Home() {
     .filter((s) => s.ratingRank !== null)
     .sort((a, b) => a.ratingRank! - b.ratingRank! || b.rating - a.rating)
     .slice(0, 5);
-  const lastCompleted = completed[0];
+  // Последний турнир, в котором есть результаты (завершённый «пустым» турнир не в счёт).
+  const lastCompleted = completed.find((t) => t.completedMatches > 0);
+  const lastHasWinners = Boolean(lastCompleted?.divisions.some((d) => d.awards.length > 0));
   const showOnboarding = access.admin && (activePlayers.length === 0 || club.tournaments.length === 0);
+  // Турниры, которые уже есть на странице отдельными блоками, в общий список не повторяем.
+  const shown = new Set([featured?.tournament.id, lastHasWinners ? lastCompleted?.tournament.id : undefined]);
+  const others = club.tournaments.filter((t) => !shown.has(t.tournament.id)).slice(0, 4);
+
+  const leaders = <RatingLeaders top={top} club={club} />;
+  const figures = (
+    <ClubFigures players={activePlayers.length} tournaments={club.tournaments.length} matches={matchesPlayed} />
+  );
+  const otherList = <OtherTournaments views={others} club={club} />;
+  const risers = lastCompleted && (
+    <RatingRisers moves={ratingRisers(club, lastCompleted.tournament.id)} tournament={lastCompleted} />
+  );
+
+  let blocks: HomeBlock[];
+  if (featured?.tournament.status === "live") {
+    blocks = liveBlocks(featured, club);
+    blocks.push(
+      { key: "winners", column: "main", mobile: 4, node: lastCompleted && <LatestWinners view={lastCompleted} club={club} /> },
+      { key: "others", column: "main", mobile: 6, node: otherList },
+      { key: "leaders", column: "side", mobile: 5, node: leaders },
+      { key: "figures", column: "side", mobile: 7, node: figures },
+    );
+  } else if (featured) {
+    blocks = upcomingBlocks(featured, club);
+    blocks.push(
+      { key: "results", column: "main", mobile: 4, node: lastCompleted && <LatestResults view={lastCompleted} club={club} /> },
+      { key: "others", column: "main", mobile: 7, node: otherList },
+      { key: "leaders", column: "side", mobile: 5, node: leaders },
+      { key: "risers", column: "side", mobile: 6, node: risers },
+      { key: "figures", column: "side", mobile: 8, node: figures },
+    );
+  } else {
+    blocks = [
+      { key: "results", column: "main", mobile: 1, node: lastCompleted && <LatestResults view={lastCompleted} club={club} /> },
+      { key: "others", column: "main", mobile: 3, node: otherList },
+      { key: "leaders", column: "side", mobile: 2, node: leaders },
+      { key: "risers", column: "side", mobile: 4, node: risers },
+      { key: "figures", column: "side", mobile: 5, node: figures },
+    ];
+  }
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-8">
       {featured ? <FeaturedHero view={featured} today={today} /> : <WelcomeHero admin={access.admin} />}
-
       {showOnboarding && <Onboarding club={club} featured={featured} />}
-
-      <dl className="grid grid-cols-3 gap-3">
-        <Figure value={activePlayers.length} label={["игрок", "игрока", "игроков"]} href="/players" />
-        <Figure value={club.tournaments.length} label={["турнир", "турнира", "турниров"]} href="/tournaments" />
-        <Figure value={matchesPlayed} label={["матч сыгран", "матча сыграно", "матчей сыграно"]} href="/rating" />
-      </dl>
-
-      {lastCompleted && (
-        <section>
-          <SectionTitle
-            action={
-              <Link href="/champions" className="text-brand inline-flex items-center gap-1 text-sm font-semibold">
-                Зал славы <ArrowRight className="size-3.5" aria-hidden />
-              </Link>
-            }
-          >
-            Последние победители
-          </SectionTitle>
-          <Winners view={lastCompleted} club={club} />
-        </section>
-      )}
-
-      {top.length > 0 && (
-        <section>
-          <SectionTitle
-            action={
-              <Link href="/rating" className="text-brand inline-flex items-center gap-1 text-sm font-semibold">
-                Весь рейтинг <ArrowRight className="size-3.5" aria-hidden />
-              </Link>
-            }
-          >
-            Лидеры рейтинга
-          </SectionTitle>
-          <ol className="card divide-line divide-y">
-            {top.map((s) => {
-              const p = club.playersById.get(s.playerId)!;
-              return (
-                <li key={s.playerId}>
-                  <Link href={`/players/${p.id}`} className="hover:bg-ink/[0.03] flex items-center gap-3 px-4 py-3 transition">
-                    <span className="num text-muted w-5 text-center text-sm font-semibold">{s.ratingRank}</span>
-                    <Avatar player={p} size="md" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-bold">{fullName(p)}</span>
-                      <span className="mt-0.5 flex items-center gap-1.5">
-                        <LevelBadge ntrp={p.ntrp} />
-                        {s.titles.length > 0 && (
-                          <span className="text-gold inline-flex items-center gap-0.5 text-[11px] font-bold">
-                            <Trophy className="size-3" aria-hidden />
-                            {s.titles.length}
-                          </span>
-                        )}
-                      </span>
-                    </span>
-                    <span className="text-right">
-                      <span className="num block text-base font-semibold">{s.rating}</span>
-                      {s.lastChange !== null && s.lastChange !== 0 && (
-                        <span className={cn("num block text-[11px] font-semibold", s.lastChange > 0 ? "text-brand" : "text-danger")}>
-                          {formatSigned(s.lastChange)}
-                        </span>
-                      )}
-                    </span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      )}
-
-      {club.tournaments.length > (featured ? 1 : 0) && (
-        <section>
-          <SectionTitle
-            action={
-              <Link href="/tournaments" className="text-brand inline-flex items-center gap-1 text-sm font-semibold">
-                Все турниры <ArrowRight className="size-3.5" aria-hidden />
-              </Link>
-            }
-          >
-            Турниры
-          </SectionTitle>
-          <div className="grid gap-3 lg:grid-cols-2">
-            {club.tournaments
-              .filter((t) => t.tournament.id !== featured?.tournament.id)
-              .slice(0, 4)
-              .map((view) => (
-                <TournamentCard key={view.tournament.id} view={view} playersById={club.playersById} />
-              ))}
-          </div>
-        </section>
-      )}
+      <HomeGrid blocks={blocks} />
+      {featured && <MeHighlight />}
+      {featured?.tournament.status === "live" && <AutoRefresh />}
     </div>
   );
 }
 
-function FeaturedHero({ view, today }: { view: TournamentView; today: string }) {
+/** Турнир идёт: ваш матч, корты, таблица. */
+function liveBlocks(view: TournamentView, club: Club): HomeBlock[] {
   const t = view.tournament;
-  const live = t.status === "live";
-  return (
-    <section className="court-lines relative overflow-hidden rounded-3xl p-6 text-white sm:p-10">
-      <CourtArt />
-      <div className="relative max-w-2xl">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {live ? (
-            <StatusBadge status="live" />
-          ) : (
-            <span className="bg-ball text-ball-ink rounded-full px-2.5 py-1 text-xs font-bold">Ближайший турнир</span>
-          )}
-          {!live && <span className="text-sm font-semibold text-white/70">{relativeDay(t.date, today)}</span>}
-        </div>
-        <h1 className="font-display mt-5 text-4xl leading-[1.05] font-semibold tracking-tight sm:text-6xl">{t.name}</h1>
-        <ul className="mt-6 space-y-2 text-[15px] text-white/85">
-          <li className="flex items-center gap-2.5">
-            <CalendarDays className="size-4 shrink-0 text-white/60" aria-hidden />
-            <span className="first-letter:uppercase">{formatDateLong(t.date)}</span>
-          </li>
-          {t.startTime && (
-            <li className="flex items-center gap-2.5">
-              <Clock className="size-4 shrink-0 text-white/60" aria-hidden />
-              Начало в {t.startTime}
-              {t.gatherTime ? `, сбор в ${t.gatherTime}` : ""}
-            </li>
-          )}
-          {t.location && (
-            <li className="flex items-center gap-2.5">
-              <MapPin className="size-4 shrink-0 text-white/60" aria-hidden />
-              {t.location}
-            </li>
-          )}
-        </ul>
-        <div className="mt-6 flex flex-wrap gap-1.5">
-          <span className="rounded-full bg-white/12 px-2.5 py-1 text-xs font-semibold">{kindOf(t).title}</span>
-          {view.divisions.map((d) => (
-            <span key={d.division.id} className="flex items-center gap-1.5 rounded-full bg-white/12 px-2.5 py-1 text-xs font-semibold">
-              <DivisionDot color={d.division.color} className="size-2" />
-              {d.division.name}
-              {d.competitors.length > 0 && <span className="num text-white/60">{d.competitors.length}</span>}
-            </span>
-          ))}
-        </div>
-        <div className="mt-8 flex flex-wrap items-center gap-3">
-          <Link href={`/tournaments/${t.id}`} className="btn btn-ball px-5">
-            {live ? "Расписание и счёт" : "Открыть турнир"}
-            <ArrowRight className="size-4" aria-hidden />
-          </Link>
-          {live && view.totalMatches > 0 && (
-            <span className="text-sm font-semibold text-white/75">
-              Сыграно {view.completedMatches} из {view.totalMatches}
-            </span>
-          )}
-          {!live && view.participantCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-white/75">
-              <Users className="size-4" aria-hidden />
-              {count(view.participantCount, "участник", "участника", "участников")}
-            </span>
-          )}
-        </div>
-      </div>
-    </section>
-  );
+  const { people, next } = nextMatches(view, club.playersById, true);
+  const hasTable = t.format !== "single_elimination" && view.divisions.some((d) => d.hasSchedule);
+  return [
+    {
+      key: "me",
+      column: "main",
+      mobile: 1,
+      node: people.length > 0 && <MyNextMatch title="Ваш следующий матч" people={people} next={next} />,
+    },
+    {
+      key: "courts",
+      column: "main",
+      mobile: 2,
+      node: (
+        <CourtsNow
+          title="Сейчас на кортах"
+          divisions={divisionsNow(view, club.playersById, true)}
+          href={`/tournaments/${t.id}?tab=schedule`}
+        />
+      ),
+    },
+    { key: "table", column: "side", mobile: 3, node: hasTable && <LiveStandings view={view} playersById={club.playersById} /> },
+  ];
 }
 
-function WelcomeHero({ admin }: { admin: boolean }) {
-  return (
-    <section className="court-lines relative overflow-hidden rounded-3xl p-6 text-white sm:p-10">
-      <CourtArt />
-      <div className="relative max-w-xl">
-        <p className="text-xs font-bold tracking-[0.16em] text-white/60 uppercase">{CLUB_NAME}</p>
-        <h1 className="font-display mt-4 text-4xl leading-[1.05] font-semibold tracking-tight sm:text-5xl">
-          Турниры клуба друзей тенниса
-        </h1>
-        <p className="mt-4 text-[15px] leading-relaxed text-white/80">
-          Расписание, счёт прямо с корта, таблицы, победители и рейтинг — всё в одном месте.
-        </p>
-        <div className="mt-7 flex flex-wrap gap-3">
-          {admin && (
-            <Link href="/tournaments/new" className="btn btn-ball px-5">
-              Создать турнир
-              <ArrowRight className="size-4" aria-hidden />
-            </Link>
-          )}
-          <Link href="/tournaments" className="btn bg-white/12 px-5 text-white hover:bg-white/20">
-            Все турниры
-          </Link>
-        </div>
-      </div>
-    </section>
-  );
+/** Турнир скоро: ваш первый матч и стартовые пары (если жеребьёвка уже была), состав. */
+function upcomingBlocks(view: TournamentView, club: Club): HomeBlock[] {
+  const t = view.tournament;
+  const drawn = view.divisions.some((d) => d.hasSchedule);
+  const { people, next } = nextMatches(view, club.playersById, false);
+  return [
+    {
+      key: "me",
+      column: "main",
+      mobile: 1,
+      node: drawn && people.length > 0 && <MyNextMatch title="Ваш первый матч" people={people} next={next} />,
+    },
+    {
+      key: "courts",
+      column: "main",
+      mobile: 2,
+      node: drawn && (
+        <CourtsNow
+          title="Кто с кем начинает"
+          divisions={divisionsNow(view, club.playersById, false)}
+          href={`/tournaments/${t.id}?tab=schedule`}
+        />
+      ),
+    },
+    { key: "participants", column: "main", mobile: 3, node: <Participants view={view} playersById={club.playersById} /> },
+  ];
 }
 
 function Onboarding({ club, featured }: { club: Club; featured: TournamentView | null }) {
@@ -290,50 +230,5 @@ function Onboarding({ club, featured }: { club: Club; featured: TournamentView |
         ))}
       </ol>
     </section>
-  );
-}
-
-function Figure({ value, label, href }: { value: number; label: [string, string, string]; href: string }) {
-  return (
-    <Link href={href} className="card hover:border-brand/40 block p-4 transition">
-      <dd className="num text-3xl font-semibold tracking-tight sm:text-4xl">{value}</dd>
-      <dt className="text-muted mt-1 text-xs sm:text-sm">{plural(value, label[0], label[1], label[2])}</dt>
-    </Link>
-  );
-}
-
-function Winners({ view, club }: { view: TournamentView; club: Club }) {
-  const awards = view.divisions.flatMap((d) => d.awards.map((a) => ({ award: a, division: d.division })));
-  return (
-    <Link
-      href={`/tournaments/${view.tournament.id}`}
-      className="card hover:border-gold/50 block p-4 transition sm:p-5"
-    >
-      <p className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="font-display text-base font-semibold">{view.tournament.name}</span>
-        <span className="text-muted text-xs first-letter:uppercase">{formatDateLong(view.tournament.date)}</span>
-      </p>
-      <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-        {awards.map(({ award, division }) => (
-          <li key={`${division.id}-${award.kind}`} className="flex items-center gap-3">
-            <span className="bg-gold-soft text-gold grid size-10 shrink-0 place-items-center rounded-xl">
-              <Trophy className="size-5" aria-hidden />
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-bold">
-                {award.winners.map((w) => competitorLabel(w.competitor, club.playersById)).join(", ")}
-              </span>
-              <span className="text-muted flex items-center gap-1.5 text-xs">
-                {view.divisions.length > 1 && <DivisionDot color={division.color} className="size-2" />}
-                <span className="truncate">
-                  {view.divisions.length > 1 ? `${division.name} · ` : ""}
-                  {award.title}
-                </span>
-              </span>
-            </span>
-          </li>
-        ))}
-      </ul>
-    </Link>
   );
 }

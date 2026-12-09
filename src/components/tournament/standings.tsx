@@ -33,7 +33,7 @@ function Competitor({
       <span className="min-w-0">
         {people.map((p, i) => (
           <span key={p.id} className="block truncate leading-tight">
-            <Link href={`/players/${p.id}`} className="hover:text-brand font-semibold transition">
+            <Link href={`/players/${p.id}`} className="hover:text-brand font-semibold transition" data-pid={p.id}>
               {compact ? shortName(p) : fullName(p)}
             </Link>
             {people.length === 1 && !compact && (
