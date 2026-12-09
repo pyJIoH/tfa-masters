@@ -47,8 +47,6 @@ export type BoardProps = {
   /** Турнир идёт прямо сейчас. */
   live: boolean;
   currentRound: number | null;
-  /** Игроки категории — для выбора «мои матчи». */
-  people: { id: number; name: string }[];
   /** Почему счёт сейчас внести нельзя (подсказка под расписанием). */
   lockedNote: string | null;
 };

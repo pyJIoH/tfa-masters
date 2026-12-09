@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { cn } from "@/lib/format";
-import { useMe } from "../use-me";
+import { useMe } from "../me/use-me";
 
 export type DivisionTab = {
   key: string;

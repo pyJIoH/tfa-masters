@@ -3,69 +3,13 @@
 import { useState } from "react";
 import { Check, Coffee, PencilLine } from "lucide-react";
 import { cn } from "@/lib/format";
-import { useMe } from "../use-me";
+import { MatchLines } from "../match-lines";
+import { useMe } from "../me/use-me";
 import { ScoreDialog } from "./score-dialog";
-import type { BoardProps, MatchItem, RoundItem, SideItem } from "./types";
+import type { BoardProps, MatchItem, RoundItem } from "./types";
 
 const includes = (match: MatchItem, id: number | null) =>
   id !== null && (match.a.ids.includes(id) || match.b.ids.includes(id));
-
-function SideRow({
-  side,
-  sets,
-  index,
-  state,
-  me,
-}: {
-  side: SideItem;
-  sets: MatchItem["sets"];
-  index: 0 | 1;
-  state: "win" | "loss" | "none";
-  me: number | null;
-}) {
-  const known = side.names.length > 0;
-  return (
-    <div className="flex items-center gap-3">
-      <p
-        className={cn(
-          "min-w-0 flex-1 text-[15px] leading-snug",
-          state === "win" && "font-bold",
-          state === "loss" && "text-muted",
-          state === "none" && "font-semibold",
-          !known && "text-muted font-normal italic",
-        )}
-      >
-        {side.seed ? <span className="text-muted num mr-1.5 text-[11px] font-semibold">{side.seed}</span> : null}
-        {known
-          ? side.names.map((name, i) => (
-              <span key={i} className="inline-block">
-                {i > 0 && <span className="text-muted mx-1.5 font-normal">/</span>}
-                <span className={cn(side.ids[i] === me && "bg-ball text-ball-ink rounded px-1")}>{name}</span>
-              </span>
-            ))
-          : (side.placeholder ?? "ожидается")}
-      </p>
-      {sets && sets.length > 0 && (
-        <div className="flex shrink-0 gap-2">
-          {sets.map((set, i) => (
-            <span
-              key={i}
-              className={cn(
-                "num w-5 text-center text-lg font-semibold",
-                set[index] > set[1 - index] ? "text-ink" : "text-muted",
-              )}
-            >
-              {set[index]}
-            </span>
-          ))}
-        </div>
-      )}
-      {state === "win" && known && (!sets || sets.length === 0) && (
-        <Check className="text-brand size-4 shrink-0" aria-label="победа" />
-      )}
-    </div>
-  );
-}
 
 function MatchCard({
   match,
@@ -82,7 +26,6 @@ function MatchCard({
 }) {
   const played = match.status === "completed" || match.status === "walkover";
   const mine = includes(match, me);
-  const state = (side: "A" | "B") => (match.winner === null ? "none" : match.winner === side ? "win" : "loss");
   const isBye = match.status === "bye";
 
   const body = (
@@ -104,15 +47,13 @@ function MatchCard({
           )}
         </span>
       </div>
-      <div className="space-y-1.5">
-        <SideRow side={match.a} sets={match.sets} index={0} state={state("A")} me={me} />
-        {!(isBye && match.b.names.length === 0) && (
-          <>
-            <div className="bg-line h-px" aria-hidden />
-            <SideRow side={match.b} sets={match.sets} index={1} state={state("B")} me={me} />
-          </>
-        )}
-      </div>
+      <MatchLines
+        a={match.a}
+        b={isBye && match.b.names.length === 0 ? null : match.b}
+        sets={match.sets}
+        winner={match.winner}
+        me={me}
+      />
     </>
   );
 
@@ -189,45 +130,6 @@ function RoundCard({
   );
 }
 
-/** Подсказка «что у меня дальше» для выбранного игрока. */
-function NextUp({ rounds, me }: { rounds: RoundItem[]; me: number }) {
-  for (const round of rounds) {
-    if (round.complete) continue;
-    const match = round.matches.find((m) => m.status === "scheduled" && includes(m, me));
-    if (match) {
-      const myTeam = match.a.ids.includes(me) ? match.a : match.b;
-      const rivals = match.a.ids.includes(me) ? match.b : match.a;
-      const partner = myTeam.names.filter((_, i) => myTeam.ids[i] !== me);
-      return (
-        <p className="text-sm leading-relaxed">
-          <span className="font-bold">
-            {round.name}
-            {match.court ? `, корт ${match.court}` : ""}
-          </span>
-          {/* Имена заканчиваются инициалом с точкой, поэтому разделяем точкой по центру, а не запятыми. */}
-          {partner.length > 0 && <> · партнёр: {partner.join(", ")}</>}
-          {rivals.names.length > 0 ? (
-            <>
-              {" "}
-              · {rivals.names.length > 1 ? "соперники" : "соперник"}: {rivals.names.join(" / ")}
-            </>
-          ) : (
-            <> · соперник ещё определяется</>
-          )}
-        </p>
-      );
-    }
-    if (round.byes.some((b) => b.id === me)) {
-      return (
-        <p className="text-sm leading-relaxed">
-          <span className="font-bold">{round.name}:</span> вы пропускаете — можно отдохнуть.
-        </p>
-      );
-    }
-  }
-  return <p className="text-muted text-sm">Все ваши матчи сыграны.</p>;
-}
-
 /** Сетка на выбывание: колонка на каждый круг. */
 function BracketView({
   title,
@@ -268,11 +170,12 @@ function BracketView({
 }
 
 export function ScheduleBoard(props: BoardProps) {
-  const { rounds, canScore, live, currentRound, people, lockedNote } = props;
-  const [me, setMe] = useMe();
+  const { rounds, canScore, live, currentRound, lockedNote } = props;
+  // Выбор «это я» делается в блоке «Ваш следующий матч» над расписанием; здесь только подсветка.
+  const [me] = useMe();
   const [activeId, setActiveId] = useState<number | null>(null);
 
-  const meHere = me != null && people.some((p) => p.id === me) ? me : null;
+  const meHere = me ?? null;
   const all = rounds.flatMap((r) => r.matches);
   const active = activeId === null ? null : (all.find((m) => m.id === activeId) ?? null);
   const canEdit = (m: MatchItem) => canScore && m.status !== "bye" && m.a.ids.length > 0 && m.b.ids.length > 0;
@@ -322,34 +225,6 @@ export function ScheduleBoard(props: BoardProps) {
 
   return (
     <div className="space-y-4">
-      {people.length > 0 && (
-        <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
-          <label className="flex shrink-0 items-center gap-2.5 text-sm font-semibold" htmlFor="me-select">
-            Мои матчи
-            <select
-              id="me-select"
-              className="field min-h-10 w-auto min-w-44 py-0 text-sm"
-              value={meHere ?? ""}
-              onChange={(e) => setMe(e.target.value ? Number(e.target.value) : null)}
-            >
-              <option value="">выберите себя</option>
-              {people.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="border-line min-w-0 flex-1 sm:border-l sm:pl-4">
-            {meHere !== null ? (
-              <NextUp rounds={rounds} me={meHere} />
-            ) : (
-              <p className="text-muted text-sm">Выберите себя — ваши матчи подсветятся, а здесь появится ближайшая игра.</p>
-            )}
-          </div>
-        </div>
-      )}
-
       {bracketsFirst && brackets}
       {live && league.length > 0 && upcoming.length === 0 && !hasBrackets && (
         <p className="card text-muted p-4 text-center text-sm">Все матчи этой категории сыграны.</p>

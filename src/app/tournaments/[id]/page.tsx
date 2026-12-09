@@ -2,21 +2,25 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CalendarDays, Clock, Flag, MapPin, Pencil, Play, RotateCcw, Settings2, Trophy } from "lucide-react";
+import { CalendarDays, Flag, Pencil, Play, RotateCcw, Settings2, Trophy } from "lucide-react";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { BackLink, CourtArt, DivisionDot, EmptyState, PageSkeleton, SectionTitle, StatusBadge } from "@/components/bits";
 import { ActionButton } from "@/components/confirm-action";
+import { MeHighlight } from "@/components/me/me-highlight";
+import { MyNextMatch } from "@/components/me/my-next-match";
 import { RosterManager, type RosterEntry, type RosterPerson } from "@/components/tournament/roster-manager";
 import { ScheduleBoard } from "@/components/tournament/schedule-board";
 import { SchedulePanel } from "@/components/tournament/schedule-panel";
+import { MatchProgress, TournamentFacts } from "@/components/tournament/facts";
 import { Cups, StandingsTable } from "@/components/tournament/standings";
 import type { MatchItem, RoundItem, SideItem } from "@/components/tournament/types";
 import type { Match, Player, Tournament } from "@/db/schema";
 import type { Club, DivisionView, RoundView, TournamentView } from "@/lib/club";
 import { consolationBracket } from "@/lib/brackets";
-import { cn, count, formatDateLong, formatNtrp, fullName, relativeDay, shortName } from "@/lib/format";
+import { cn, count, formatNtrp, relativeDay, shortName } from "@/lib/format";
 import { groupLetter, playoffSlots, qualifierLabel } from "@/lib/groups";
 import { DIVISION_COLOR_CLASS, isIndividual, kindOf, rulesSummary } from "@/lib/labels";
+import { nextMatches } from "@/lib/next-match";
 import { MATCH_FORMATS } from "@/lib/scoring";
 import { setTournamentStatus } from "@/server/actions/tournaments";
 import { canScore, getAccess, type Access } from "@/server/auth";
@@ -160,6 +164,7 @@ async function TournamentContent({ params, searchParams }: Props) {
         </>
       )}
 
+      <MeHighlight />
       {t.status === "live" && <AutoRefresh />}
     </div>
   );
@@ -168,40 +173,16 @@ async function TournamentContent({ params, searchParams }: Props) {
 function Hero({ view, today }: { view: TournamentView; today: string }) {
   const t = view.tournament;
   const f = MATCH_FORMATS[t.matchFormat];
-  const progress = view.totalMatches > 0 ? Math.round((view.completedMatches / view.totalMatches) * 100) : 0;
   return (
-    <header className="court-lines relative overflow-hidden rounded-3xl p-6 text-white sm:p-8">
+    <header className="court-lines relative overflow-hidden rounded-3xl p-5 text-white sm:p-8">
       <CourtArt />
       <div className="relative">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={t.status} className={t.status === "live" ? "" : "bg-white/15 text-white"} />
           {t.status === "upcoming" && <span className="text-sm font-semibold text-white/70">{relativeDay(t.date, today)}</span>}
         </div>
-        <h1 className="font-display mt-4 text-3xl leading-[1.1] font-semibold tracking-tight sm:text-5xl">{t.name}</h1>
-        <dl className="mt-5 flex flex-col gap-2 text-[15px] text-white/85 sm:flex-row sm:flex-wrap sm:gap-x-6">
-          <div className="flex items-center gap-2">
-            <CalendarDays className="size-4 shrink-0 text-white/60" aria-hidden />
-            <dt className="sr-only">Дата</dt>
-            <dd className="first-letter:uppercase">{formatDateLong(t.date)}</dd>
-          </div>
-          {t.startTime && (
-            <div className="flex items-center gap-2">
-              <Clock className="size-4 shrink-0 text-white/60" aria-hidden />
-              <dt className="sr-only">Время</dt>
-              <dd>
-                начало в {t.startTime}
-                {t.gatherTime ? `, сбор в ${t.gatherTime}` : ""}
-              </dd>
-            </div>
-          )}
-          {t.location && (
-            <div className="flex items-center gap-2">
-              <MapPin className="size-4 shrink-0 text-white/60" aria-hidden />
-              <dt className="sr-only">Место</dt>
-              <dd>{t.location}</dd>
-            </div>
-          )}
-        </dl>
+        <h1 className="font-display mt-4 text-3xl leading-[1.08] font-semibold tracking-tight sm:text-5xl">{t.name}</h1>
+        <TournamentFacts tournament={t} className="mt-5" />
         <div className="mt-5 flex flex-wrap gap-1.5">
           {[
             kindOf(t).title,
@@ -217,18 +198,8 @@ function Hero({ view, today }: { view: TournamentView; today: string }) {
               </span>
             ))}
         </div>
-        {t.status === "live" && view.totalMatches > 0 && (
-          <div className="mt-6">
-            <div className="mb-1.5 flex justify-between text-xs font-semibold text-white/70">
-              <span>
-                Сыграно {view.completedMatches} из {count(view.totalMatches, "матча", "матчей", "матчей")}
-              </span>
-              <span className="num">{progress}%</span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
-              <div className="bg-ball h-full rounded-full transition-all" style={{ width: `${progress}%` }} />
-            </div>
-          </div>
+        {t.status === "live" && (
+          <MatchProgress completed={view.completedMatches} total={view.totalMatches} className="mt-6" />
         )}
       </div>
     </header>
@@ -434,13 +405,9 @@ function ScheduleTab({
     else if (t.status === "live") lockedNote = "Счёт в этом турнире вносит организатор.";
   }
 
-  const people =
-    isIndividual(t) && !completed
-      ? division.competitors
-          .filter((c) => !c.withdrawn)
-          .flatMap((c) => club.playersById.get(c.playerIds[0]) ?? [])
-          .map((p) => ({ id: p.id, name: fullName(p) }))
-      : [];
+  // «Ваш следующий матч» — тот же блок, что на главной: видит все категории турнира,
+  // поэтому показывает матч игрока, даже если открыта не его категория.
+  const { people, next } = completed ? { people: [], next: {} } : nextMatches(view, club.playersById, t.status === "live");
 
   return (
     <div className="space-y-4">
@@ -484,17 +451,25 @@ function ScheduleTab({
         />
       ) : (
         <div className={cn("grid grid-cols-1 items-start gap-6", !knockout && "xl:grid-cols-[minmax(0,1fr)_22rem]")}>
-          <ScheduleBoard
-            rounds={rounds}
-            formatKey={t.matchFormat}
-            americano={t.format === "americano"}
-            canScore={scoring}
-            isAdmin={access.admin}
-            live={t.status === "live"}
-            currentRound={division.currentRound}
-            people={people}
-            lockedNote={lockedNote}
-          />
+          <div className="min-w-0 space-y-4">
+            {people.length > 0 && (
+              <MyNextMatch
+                title={t.status === "live" ? "Ваш следующий матч" : "Ваш первый матч"}
+                people={people}
+                next={next}
+              />
+            )}
+            <ScheduleBoard
+              rounds={rounds}
+              formatKey={t.matchFormat}
+              americano={t.format === "americano"}
+              canScore={scoring}
+              isAdmin={access.admin}
+              live={t.status === "live"}
+              currentRound={division.currentRound}
+              lockedNote={lockedNote}
+            />
+          </div>
           {!knockout && (
             <aside className="hidden space-y-3 xl:block">
               <h3 className="font-display flex items-center gap-2 text-base font-semibold">

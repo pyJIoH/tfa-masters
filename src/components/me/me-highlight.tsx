@@ -1,6 +1,6 @@
 "use client";
 
-import { useMe } from "../use-me";
+import { useMe } from "./use-me";
 
 /**
  * Подсвечивает выбранного посетителем игрока во всех матчах и таблицах страницы.

@@ -3,7 +3,7 @@ import { ArrowRight, Check, Coffee } from "lucide-react";
 import { cn } from "@/lib/format";
 import type { DivisionNow, HomeMatch } from "@/lib/home";
 import { DivisionDot, SectionTitle } from "../bits";
-import { MatchLines } from "./match-lines";
+import { MatchLines } from "../match-lines";
 
 /**
  * «Сейчас на кортах»: текущий раунд каждой категории — кто где играет и чем закончились

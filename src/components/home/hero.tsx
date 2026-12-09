@@ -1,15 +1,15 @@
 import Link from "next/link";
-import { ArrowRight, CalendarDays, Clock, MapPin, Users } from "lucide-react";
+import { ArrowRight, Users } from "lucide-react";
 import type { TournamentView } from "@/lib/club";
-import { count, formatDateLong, relativeDay } from "@/lib/format";
+import { count, relativeDay } from "@/lib/format";
 import { CLUB_NAME, kindOf } from "@/lib/labels";
 import { CourtArt, DivisionDot, StatusBadge } from "../bits";
+import { MatchProgress, TournamentFacts } from "../tournament/facts";
 
 /** Шапка главной: идущий или ближайший турнир — коротко и с главными кнопками. */
 export function FeaturedHero({ view, today }: { view: TournamentView; today: string }) {
   const t = view.tournament;
   const live = t.status === "live";
-  const progress = view.totalMatches > 0 ? Math.round((view.completedMatches / view.totalMatches) * 100) : 0;
   const href = `/tournaments/${t.id}`;
   return (
     <section className="court-lines relative overflow-hidden rounded-3xl p-5 text-white sm:p-8">
@@ -24,25 +24,7 @@ export function FeaturedHero({ view, today }: { view: TournamentView; today: str
           {!live && <span className="text-sm font-semibold text-white/70">{relativeDay(t.date, today)}</span>}
         </div>
         <h1 className="font-display mt-4 text-3xl leading-[1.08] font-semibold tracking-tight sm:text-5xl">{t.name}</h1>
-        <ul className="mt-4 flex flex-wrap gap-x-6 gap-y-1.5 text-sm text-white/85 sm:text-[15px]">
-          <li className="flex items-center gap-2">
-            <CalendarDays className="size-4 shrink-0 text-white/60" aria-hidden />
-            <span className="first-letter:uppercase">{formatDateLong(t.date)}</span>
-          </li>
-          {t.startTime && (
-            <li className="flex items-center gap-2">
-              <Clock className="size-4 shrink-0 text-white/60" aria-hidden />
-              Начало в {t.startTime}
-              {t.gatherTime ? `, сбор в ${t.gatherTime}` : ""}
-            </li>
-          )}
-          {t.location && (
-            <li className="flex min-w-0 items-center gap-2">
-              <MapPin className="size-4 shrink-0 text-white/60" aria-hidden />
-              {t.location}
-            </li>
-          )}
-        </ul>
+        <TournamentFacts tournament={t} className="mt-4" />
         <div className="mt-4 flex flex-wrap gap-1.5">
           <span className="rounded-full bg-white/12 px-2.5 py-1 text-xs font-semibold">{kindOf(t).title}</span>
           {view.divisions.map((d) => (
@@ -54,25 +36,8 @@ export function FeaturedHero({ view, today }: { view: TournamentView; today: str
           ))}
         </div>
 
-        {live && view.totalMatches > 0 && (
-          <div className="mt-5 max-w-md">
-            <div className="mb-1.5 flex justify-between text-xs font-semibold text-white/75">
-              <span>
-                Сыграно {view.completedMatches} из {count(view.totalMatches, "матча", "матчей", "матчей")}
-              </span>
-              <span className="num">{progress}%</span>
-            </div>
-            <div
-              className="h-1.5 overflow-hidden rounded-full bg-white/15"
-              role="progressbar"
-              aria-label="Сыграно матчей"
-              aria-valuenow={progress}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div className="bg-ball h-full rounded-full transition-all" style={{ width: `${progress}%` }} />
-            </div>
-          </div>
+        {live && (
+          <MatchProgress completed={view.completedMatches} total={view.totalMatches} className="mt-5 max-w-md" />
         )}
 
         <div className="mt-6 flex flex-wrap items-center gap-2.5">

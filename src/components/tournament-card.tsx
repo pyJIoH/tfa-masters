@@ -66,6 +66,19 @@ export function TournamentCard({ view, playersById }: { view: TournamentView; pl
               : "состав собирается"}
           </span>
         </div>
+        {t.status === "live" && view.totalMatches > 0 && (
+          <div className="mt-3 flex items-center gap-2.5">
+            <span className="bg-ink/10 h-1.5 flex-1 overflow-hidden rounded-full" aria-hidden>
+              <span
+                className="bg-brand block h-full rounded-full"
+                style={{ width: `${Math.round((view.completedMatches / view.totalMatches) * 100)}%` }}
+              />
+            </span>
+            <span className="text-muted shrink-0 text-xs font-semibold">
+              сыграно {view.completedMatches} из {view.totalMatches}
+            </span>
+          </div>
+        )}
         {winners.length > 0 && (
           <p className="text-gold mt-2.5 flex items-center gap-1.5 text-[13px] font-bold">
             <Trophy className="size-3.5 shrink-0" aria-hidden />

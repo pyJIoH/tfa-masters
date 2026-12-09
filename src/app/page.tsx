@@ -17,11 +17,12 @@ import {
 } from "@/components/home/blocks";
 import { CourtsNow } from "@/components/home/courts-now";
 import { FeaturedHero, WelcomeHero } from "@/components/home/hero";
-import { MeHighlight } from "@/components/home/me-highlight";
-import { MyNextMatch } from "@/components/home/my-next-match";
+import { MeHighlight } from "@/components/me/me-highlight";
+import { MyNextMatch } from "@/components/me/my-next-match";
 import { featuredTournament, type Club, type TournamentView } from "@/lib/club";
 import { cn } from "@/lib/format";
-import { divisionsNow, nextMatches, ratingRisers } from "@/lib/home";
+import { divisionsNow, ratingRisers } from "@/lib/home";
+import { nextMatches } from "@/lib/next-match";
 import { getAccess } from "@/server/auth";
 import { getClub } from "@/server/data";
 import { today as getToday } from "@/server/now";

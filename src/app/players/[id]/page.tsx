@@ -3,16 +3,19 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Pencil, Send, Trophy } from "lucide-react";
-import { Avatar, BackLink, DivisionDot, PageSkeleton, SectionTitle } from "@/components/bits";
+import { Avatar, BackLink, DivisionDot, PageSkeleton, SectionTitle, StatusBadge } from "@/components/bits";
+import { NextMatchDetails } from "@/components/me/next-match-details";
 import { RatingChart } from "@/components/rating-chart";
 import type { Match, Player } from "@/db/schema";
-import type { Club } from "@/lib/club";
-import { cn, count, formatDateCompact, formatSigned, fullName, percent, shortName } from "@/lib/format";
+import type { Club, TournamentView } from "@/lib/club";
+import { cn, count, formatDateCompact, formatDateShort, formatSigned, fullName, percent, relativeDay, shortName } from "@/lib/format";
 import { GENDER_LABEL } from "@/lib/labels";
+import { nextMatches, type MyNext } from "@/lib/next-match";
 import { initialRating } from "@/lib/rating";
 import { formatScore } from "@/lib/scoring";
 import { getAccess } from "@/server/auth";
 import { getClub } from "@/server/data";
+import { today as getToday } from "@/server/now";
 
 export async function generateMetadata({ params }: PageProps<"/players/[id]">): Promise<Metadata> {
   const { id } = await params;
@@ -71,9 +74,10 @@ function collectMatches(club: Club, playerId: number): PlayedMatch[] {
 
 async function PlayerProfile({ params }: Pick<PageProps<"/players/[id]">, "params">) {
   const { id } = await params;
-  const [club, access] = await Promise.all([getClub(), getAccess()]);
+  const [club, access, today] = await Promise.all([getClub(), getAccess(), getToday()]);
   const player = club.playersById.get(Number(id));
   if (!player) notFound();
+  const ahead = tournamentsAhead(club, player.id);
   const stats = club.stats.get(player.id)!;
   const played = collectMatches(club, player.id);
 
@@ -151,6 +155,8 @@ async function PlayerProfile({ params }: Pick<PageProps<"/players/[id]">, "param
           </div>
         </div>
       </header>
+
+      {ahead.length > 0 && <TournamentsAhead items={ahead} playerId={player.id} today={today} />}
 
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat
@@ -320,6 +326,58 @@ async function PlayerProfile({ params }: Pick<PageProps<"/players/[id]">, "param
         </p>
       )}
     </div>
+  );
+}
+
+type Ahead = { view: TournamentView; info: MyNext };
+
+/** Идущий и предстоящие турниры игрока: где и с кем он играет сейчас или в каком составе заявлен. */
+function tournamentsAhead(club: Club, playerId: number): Ahead[] {
+  return club.tournaments
+    .filter((view) => view.tournament.status !== "completed")
+    .flatMap((view) => {
+      const info = nextMatches(view, club.playersById, view.tournament.status === "live").next[playerId];
+      return info ? [{ view, info }] : [];
+    })
+    .sort(
+      (a, b) =>
+        Number(b.view.tournament.status === "live") - Number(a.view.tournament.status === "live") ||
+        a.view.tournament.date.localeCompare(b.view.tournament.date),
+    );
+}
+
+function TournamentsAhead({ items, playerId, today }: { items: Ahead[]; playerId: number; today: string }) {
+  const live = items.some((x) => x.view.tournament.status === "live");
+  const upcoming = items.some((x) => x.view.tournament.status === "upcoming");
+  const title = live && upcoming ? "Сейчас и впереди" : live ? "Сейчас играет" : items.length > 1 ? "Записан на турниры" : "Записан на турнир";
+  return (
+    <section>
+      <SectionTitle>{title}</SectionTitle>
+      <div className={cn("grid gap-3", items.length > 1 && "lg:grid-cols-2")}>
+        {items.map(({ view, info }) => {
+          const t = view.tournament;
+          return (
+            <div
+              key={t.id}
+              className={cn("card p-4 sm:p-5", info.match?.now && "border-brand/50 ring-brand/10 ring-4")}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Link href={`/tournaments/${t.id}`} className="font-display hover:text-brand text-base font-semibold transition">
+                  {t.name}
+                </Link>
+                <StatusBadge status={t.status} />
+              </div>
+              <p className="text-muted mt-1 mb-3 text-xs">
+                <span className="inline-block first-letter:uppercase">{formatDateShort(t.date)}</span>
+                {t.startTime ? `, ${t.startTime}` : ""}
+                {t.status === "upcoming" && ` · ${relativeDay(t.date, today)}`}
+              </p>
+              <NextMatchDetails info={info} who="they" highlight={playerId} />
+            </div>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

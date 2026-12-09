@@ -2,11 +2,12 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowRight, Trophy } from "lucide-react";
 import type { Player } from "@/db/schema";
-import { competitorLabel, type Club, type PlayerStats, type TournamentView } from "@/lib/club";
+import type { Club, PlayerStats, TournamentView } from "@/lib/club";
 import { cn, formatDateLong, formatSigned, fullName, plural, shortName } from "@/lib/format";
 import type { RatingMove } from "@/lib/home";
 import { Avatar, DivisionDot, LevelBadge, SectionTitle } from "../bits";
 import { TournamentCard } from "../tournament-card";
+import { WinnersCard } from "../winners-card";
 import { Cups, StandingsTable } from "../tournament/standings";
 import { DivisionTabs } from "./division-tabs";
 
@@ -140,38 +141,11 @@ export function Participants({ view, playersById }: { view: TournamentView; play
 
 /** Победители последнего завершённого турнира — коротко. */
 export function LatestWinners({ view, club }: { view: TournamentView; club: Club }) {
-  const awards = view.divisions.flatMap((d) => d.awards.map((a) => ({ award: a, division: d.division })));
-  if (awards.length === 0) return null;
+  if (!view.divisions.some((d) => d.awards.length > 0)) return null;
   return (
     <section>
       <SectionTitle action={<MoreLink href="/champions">Зал славы</MoreLink>}>Последние победители</SectionTitle>
-      <Link href={`/tournaments/${view.tournament.id}`} className="card hover:border-gold/50 block p-4 transition sm:p-5">
-        <p className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="font-display text-base font-semibold">{view.tournament.name}</span>
-          <span className="text-muted text-xs first-letter:uppercase">{formatDateLong(view.tournament.date)}</span>
-        </p>
-        <ul className="mt-4 grid gap-3 sm:grid-cols-2">
-          {awards.map(({ award, division }) => (
-            <li key={`${division.id}-${award.kind}`} className="flex items-center gap-3">
-              <span className="bg-gold-soft text-gold grid size-10 shrink-0 place-items-center rounded-xl">
-                <Trophy className="size-5" aria-hidden />
-              </span>
-              <span className="min-w-0">
-                <span className="block truncate text-sm font-bold">
-                  {award.winners.map((w) => competitorLabel(w.competitor, club.playersById)).join(", ")}
-                </span>
-                <span className="text-muted flex items-center gap-1.5 text-xs">
-                  {view.divisions.length > 1 && <DivisionDot color={division.color} className="size-2" />}
-                  <span className="truncate">
-                    {view.divisions.length > 1 ? `${division.name} · ` : ""}
-                    {award.title}
-                  </span>
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Link>
+      <WinnersCard view={view} playersById={club.playersById} />
     </section>
   );
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Bye, Division, Entry, Match, Player, SetScore, Tournament } from "@/db/schema";
 import { buildClub, type ClubData } from "./club";
-import { divisionsNow, nextMatches, ratingRisers } from "./home";
+import { divisionsNow, ratingRisers } from "./home";
+import { nextMatches } from "./next-match";
 
 const player = (id: number): Player => ({
   id,
@@ -212,6 +213,26 @@ describe("главная: ваш следующий матч", () => {
     const done = nextMatches(club.tournamentsById.get(2)!, club.playersById, true).next[1];
     expect(done.match).toBeNull();
     expect(done.scheduled).toBe(true);
+  });
+
+  it("в турнире постоянных пар матч виден обоим партнёрам, а снявшиеся не в списке", () => {
+    const pairs: ClubData = {
+      players: [1, 2, 3, 4, 5, 6].map(player),
+      tournaments: [{ ...tournament(3, "live", "2026-12-20"), format: "round_robin" }],
+      divisions: [division(30, 3)],
+      entries: [
+        { ...entry(3, 30, 1), id: 301, player2Id: 2 },
+        { ...entry(3, 30, 3), id: 302, player2Id: 4 },
+        { ...entry(3, 30, 5), id: 303, player2Id: 6, withdrawn: true },
+      ],
+      matches: [{ ...game(3, 30, 1, "1", 0, [1, 2], [3, 4]), entryA: 301, entryB: 302 }],
+      byes: [],
+    };
+    const club = buildClub(pairs);
+    const { people, next } = nextMatches(club.tournamentsById.get(3)!, club.playersById, true);
+    expect(people.map((p) => p.id).sort()).toEqual([1, 2, 3, 4]);
+    expect(next[2].match).toMatchObject({ title: "Тур 1 · Корт 1", mine: { ids: [1, 2] }, rivals: { ids: [3, 4] } });
+    expect(next[5]).toBeUndefined();
   });
 });
 
