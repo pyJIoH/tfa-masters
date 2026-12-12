@@ -14,6 +14,8 @@
     "db:generate": "sh scripts/with-node.sh drizzle-kit generate",
     "db:seed": "sh scripts/with-node.sh tsx --env-file-if-exists=.env.local scripts/seed.ts",
     "db:backup": "sh scripts/with-node.sh tsx --env-file-if-exists=.env.local scripts/backup.ts",
+    "db:backup:cloud": "sh scripts/with-node.sh tsx --env-file=.env.cloud scripts/backup.ts",
+    "db:upload": "sh scripts/with-node.sh tsx --env-file=.env.cloud scripts/upload.ts",
     "demo:seed": "DATABASE_URL=file:./data/demo.db sh scripts/with-node.sh tsx scripts/seed-demo.ts",
     "demo": "npm run demo:seed && DATABASE_URL=file:./data/demo.db TFA_DEMO=1 sh scripts/with-node.sh next dev --port 3001"
   },

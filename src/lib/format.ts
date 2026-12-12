@@ -52,12 +52,15 @@ export function weekdayShort(date: string): string {
   return fmt({ weekday: "short" }).format(parseDate(date));
 }
 
-/** Сегодняшняя дата (по часам сервера) в формате YYYY-MM-DD. */
-export function todayISO(now = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+/**
+ * Сегодняшняя дата в формате YYYY-MM-DD.
+ * Часовой пояс — из CLUB_TIME_ZONE (например, America/New_York), иначе пояс компьютера, на котором работает сайт.
+ * На хостинге часы сервера идут по UTC, поэтому там CLUB_TIME_ZONE нужно задать: иначе вечером «сегодня» станет завтрашним днём.
+ */
+export function todayISO(now = new Date(), timeZone = process.env.CLUB_TIME_ZONE || undefined): string {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
 /** Сколько дней от today до date (отрицательное — дата в прошлом). */

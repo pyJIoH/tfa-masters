@@ -9,10 +9,16 @@ import type { Tournament } from "@/db/schema";
  * ADMIN_PASSWORD не задана, редактировать может любой, кто открыл сайт.
  * Перед тем как открывать сайт другим людям, задайте ADMIN_PASSWORD в файле .env.local —
  * тогда изменения будут доступны только после входа.
+ * На хостинге (Vercel) сайт открыт всему интернету, поэтому там без пароля менять ничего нельзя.
  */
 
 const COOKIE = "tfa_admin";
 const MAX_AGE = 60 * 60 * 24 * 90;
+
+/** Сайт работает на хостинге, а не на компьютере организатора. */
+function hosted(): boolean {
+  return Boolean(process.env.VERCEL);
+}
 
 function password(): string | undefined {
   const value = process.env.ADMIN_PASSWORD?.trim();
@@ -39,7 +45,7 @@ export type Access = {
 export async function getAccess(): Promise<Access> {
   const store = await cookies();
   const secret = password();
-  if (!secret) return { admin: true, passwordSet: false };
+  if (!secret) return hosted() ? { admin: false, passwordSet: true } : { admin: true, passwordSet: false };
   const value = store.get(COOKIE)?.value;
   return { admin: Boolean(value) && safeEqual(value!, sessionToken(secret)), passwordSet: true };
 }
@@ -56,7 +62,7 @@ export function canScore(access: Access, tournament: Pick<Tournament, "status" |
 
 export async function signIn(candidate: string): Promise<boolean> {
   const secret = password();
-  if (!secret) return true;
+  if (!secret) return !hosted();
   if (!safeEqual(candidate, secret)) return false;
   const proto = (await headers()).get("x-forwarded-proto");
   (await cookies()).set(COOKIE, sessionToken(secret), {

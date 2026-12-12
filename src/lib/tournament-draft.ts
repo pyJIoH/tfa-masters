@@ -61,7 +61,8 @@ export function newTournamentDraft(date: string): TournamentDraft {
     awards: "overall",
     thirdPlace: false,
     consolation: false,
-    openScoring: true,
+    // Счёт по умолчанию вносит только организатор; разрешить участникам можно в настройках турнира.
+    openScoring: false,
     divisions: [newDivisionDraft(0, "d0")],
   };
 }
