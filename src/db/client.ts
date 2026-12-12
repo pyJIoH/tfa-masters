@@ -9,10 +9,15 @@ export type Db = LibSQLDatabase<typeof schema>;
 
 /**
  * База — один файл SQLite (по умолчанию data/tfa.db).
- * Чтобы переехать на хостинг, достаточно указать в DATABASE_URL адрес Turso/libSQL.
+ * На хостинге — Turso: адрес в DATABASE_URL и токен в DATABASE_AUTH_TOKEN.
+ * Подходят и имена TURSO_DATABASE_URL / TURSO_AUTH_TOKEN, которые задаёт интеграция Turso в Vercel.
  */
 export function databaseUrl(): string {
-  return process.env.DATABASE_URL ?? "file:./data/tfa.db";
+  return process.env.DATABASE_URL || process.env.TURSO_DATABASE_URL || "file:./data/tfa.db";
+}
+
+export function databaseAuthToken(): string | undefined {
+  return process.env.DATABASE_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || undefined;
 }
 
 type Holder = { client: Client; db: Db; ready: Promise<void> };
@@ -25,10 +30,11 @@ function open(): Holder {
     const file = url.slice("file:".length);
     mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
   }
-  const client = createClient({ url, authToken: process.env.DATABASE_AUTH_TOKEN });
+  const client = createClient({ url, authToken: databaseAuthToken() });
   const db = drizzle(client, { schema });
   // Миграции применяются автоматически при первом обращении к базе.
-  const ready = migrate(db, { migrationsFolder: path.resolve("drizzle") });
+  // Папка drizzle попадает в сборку для хостинга через outputFileTracingIncludes в next.config.ts.
+  const ready = migrate(db, { migrationsFolder: path.join(process.cwd(), "drizzle") });
   return { client, db, ready };
 }
 
