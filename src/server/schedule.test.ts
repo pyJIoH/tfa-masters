@@ -4,9 +4,9 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDb, getDb, type Db } from "@/db/client";
-import { divisions, entries, matches, players, tournaments, type Division, type Entry, type Match, type Tournament } from "@/db/schema";
+import { byes, divisions, entries, matches, players, tournaments, type Division, type Entry, type Match, type Tournament } from "@/db/schema";
 import { eliminationStandings, groupsPlayoffStandings, toCompetitor } from "@/lib/standings";
-import { buildBracket, buildGroups, syncBracket } from "./schedule";
+import { buildBracket, buildGroups, rebuildAmericano, substituteAmericano, syncBracket } from "./schedule";
 
 /**
  * Жеребьёвка и продвижение по сеткам — на настоящей базе SQLite во временной папке.
@@ -255,5 +255,57 @@ describe("плей-офф с утешительной сеткой", () => {
     expect(all.filter((m) => m.status === "bye")).toHaveLength(2);
     const place = new Map(eliminationStandings(s.seeded.map(toCompetitor), all).map((r) => [s.seedOf.get(r.competitor.entryId), r.placeLabel]));
     expect([1, 2, 3, 4, 5, 6].map((n) => place.get(n))).toEqual(["1", "2", "3–4", "3–4", "5–6", "5–6"]);
+  });
+});
+
+describe("американо: замена игрока", () => {
+  /** 9 игроков на двух кортах, 9 раундов: в каждом раунде один отдыхает. */
+  async function americano() {
+    const s = await setup(9, { format: "americano", discipline: "doubles", matchFormat: "short4" });
+    await db.transaction((tx) => rebuildAmericano(tx, s.division, 9, 11));
+    const all = async () => ({
+      rows: (await load(s.division.id)).sort((a, b) => a.round - b.round || a.position - b.position),
+      rests: await db.select().from(byes).where(eq(byes.divisionId, s.division.id)),
+    });
+    return { s, all };
+  }
+  const people = (m: Match) => [m.a1, m.a2, m.b1, m.b2];
+  const gamesOf = (rows: Match[], id: number) => rows.filter((m) => people(m).includes(id)).length;
+
+  it("опоздавший отдыхает сейчас и играет в свой раунд отдыха; соседний корт не меняется", async () => {
+    const { s, all } = await americano();
+    const before = await all();
+    const [first, neighbour] = before.rows.filter((m) => m.round === 1);
+    const late = first.a1!;
+    const spare = before.rests.find((b) => b.round === 1)!.playerId;
+    const lateRest = before.rests.find((b) => b.playerId === late)!.round;
+
+    const plan = await db.transaction((tx) => substituteAmericano(tx, s.division.id, 1, late, spare));
+    expect(plan.back?.round).toBe(lateRest);
+
+    const after = await all();
+    expect(after.rows.find((m) => m.id === first.id)!.a1).toBe(spare);
+    expect(after.rows.find((m) => m.id === neighbour.id)).toEqual(neighbour);
+    expect(after.rests.find((b) => b.round === 1)!.playerId).toBe(late);
+    expect(after.rests.find((b) => b.round === lateRest)!.playerId).toBe(spare);
+    for (const e of s.seeded) {
+      expect(gamesOf(after.rows, e.player1Id)).toBe(gamesOf(before.rows, e.player1Id));
+      expect(after.rests.filter((b) => b.playerId === e.player1Id)).toHaveLength(1);
+    }
+    // Изменились ровно два матча.
+    const changed = after.rows.filter((m) => JSON.stringify(m) !== JSON.stringify(before.rows.find((x) => x.id === m.id)));
+    expect(changed.map((m) => m.round).sort()).toEqual([1, lateRest].sort());
+  });
+
+  it("в сыгранном матче заменить нельзя — база не меняется", async () => {
+    const { s, all } = await americano();
+    const before = await all();
+    const [first] = before.rows;
+    await db.update(matches).set({ sets: [[4, 2]], gamesA: 4, gamesB: 2, winner: "A", status: "completed" }).where(eq(matches.id, first.id));
+    const spare = before.rests.find((b) => b.round === 1)!.playerId;
+    await expect(db.transaction((tx) => substituteAmericano(tx, s.division.id, 1, first.a1!, spare))).rejects.toThrow(/сбросьте результат/);
+    const after = await all();
+    expect(after.rests).toEqual(before.rests);
+    expect(after.rows.map(people)).toEqual(before.rows.map(people));
   });
 });

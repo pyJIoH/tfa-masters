@@ -44,6 +44,8 @@ export type BoardProps = {
   americano: boolean;
   canScore: boolean;
   isAdmin: boolean;
+  /** Американо: организатор может заменить игрока несыгранного матча на отдыхающего. */
+  canSubstitute: boolean;
   /** Турнир идёт прямо сейчас. */
   live: boolean;
   currentRound: number | null;

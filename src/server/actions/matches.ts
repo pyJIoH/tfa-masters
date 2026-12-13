@@ -7,7 +7,7 @@ import { hasBracket } from "@/lib/labels";
 import { checkScore, MATCH_FORMATS } from "@/lib/scoring";
 import { canScore, getAccess } from "../auth";
 import { adminAction, guardedAction, UserError } from "../result";
-import { syncBracket } from "../schedule";
+import { substituteAmericano, syncBracket } from "../schedule";
 
 async function loadMatch(matchId: number) {
   const db = await getDb();
@@ -110,6 +110,25 @@ export async function cancelMatch(matchId: number) {
       await tx.delete(matches).where(eq(matches.id, matchId));
       // Без этого матча группа могла оказаться доигранной — тогда определяются вышедшие в плей-офф.
       if (hasBracket(tournament.format)) await syncBracket(tx, match.divisionId);
+    });
+    return undefined;
+  });
+}
+
+/** Американо: заменить игрока несыгранного матча на того, кто отдыхает в этом раунде. */
+export async function substitutePlayer(matchId: number, outId: number, inId: number) {
+  return adminAction(async () => {
+    const { db, match, tournament } = await loadMatch(matchId);
+    if (tournament.format !== "americano") throw new UserError("Замена игрока есть только в американо.");
+    if (tournament.status === "completed") {
+      throw new UserError("Турнир завершён. Чтобы заменить игрока, сначала верните турнир в работу.");
+    }
+    if (!Number.isInteger(outId) || !Number.isInteger(inId)) throw new UserError("Выберите, кого и на кого заменить");
+    if (![match.a1, match.a2, match.b1, match.b2].includes(outId)) {
+      throw new UserError("Этот игрок не играет в этом матче — обновите страницу.");
+    }
+    await db.transaction(async (tx) => {
+      await substituteAmericano(tx, match.divisionId, match.round, outId, inId);
     });
     return undefined;
   });

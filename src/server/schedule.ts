@@ -1,12 +1,13 @@
 import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { byes, divisions, entries, matches, type Division, type Entry, type Match, type Tournament } from "@/db/schema";
+import { byes, divisions, entries, matches, type Bye, type Division, type Entry, type Match, type Tournament } from "@/db/schema";
 import { generateAmericano, type AmericanoHistoryRound } from "@/lib/americano";
 import { bracketRounds, consolationBracket, firstRound, roundRobinRounds, type BracketSlot } from "@/lib/brackets";
 import { count } from "@/lib/format";
 import { MAX_GROUPS, MIN_GROUP_SIZE, playoffSlots, snakeGroups, type Qualifier } from "@/lib/groups";
 import { mulberry32, randomSeed, shuffle } from "@/lib/rng";
 import { groupQualifiers, groupTables, toCompetitor } from "@/lib/standings";
+import { planSubstitution, type LineupRound, type Substitution } from "@/lib/substitution";
 import { UserError } from "./errors";
 
 /** Транзакция Drizzle: внутри неё доступны те же запросы, что и у базы. */
@@ -81,6 +82,50 @@ export async function rebuildAmericano(tx: Tx, division: Division, totalRounds: 
     .update(divisions)
     .set({ rounds: Math.max(totalRounds, locked) })
     .where(eq(divisions.id, division.id));
+}
+
+/** Расписание категории американо в виде раундов: кто в каком матче и кто отдыхает. */
+function lineup(rows: Match[], rests: Bye[]): LineupRound[] {
+  const numbers = [...new Set([...rows.map((m) => m.round), ...rests.map((b) => b.round)])].sort((a, b) => a - b);
+  const ids = (...list: (number | null)[]) => list.filter((id): id is number => id !== null);
+  return numbers.map((round) => ({
+    round,
+    matches: rows
+      .filter((m) => m.round === round)
+      .map((m) => ({ id: m.id, status: m.status, a: ids(m.a1, m.a2), b: ids(m.b1, m.b2) })),
+    byes: rests.filter((b) => b.round === round).map((b) => b.playerId),
+  }));
+}
+
+/**
+ * Американо: точечная замена — игрок уступает место в матче тому, кто отдыхает в этом раунде,
+ * а в своём раунде отдыха играет вместо него. Остальное расписание не меняется.
+ */
+export async function substituteAmericano(
+  tx: Tx,
+  divisionId: number,
+  round: number,
+  outId: number,
+  inId: number,
+): Promise<Substitution> {
+  const rows = await tx.select().from(matches).where(eq(matches.divisionId, divisionId));
+  const rests = await tx.select().from(byes).where(eq(byes.divisionId, divisionId));
+  const result = planSubstitution(lineup(rows, rests), round, outId, inId);
+  if (!result.ok) throw new UserError(result.error);
+  const { swap, back } = result.plan;
+  for (const step of back ? [swap, back] : [swap]) {
+    const m = rows.find((x) => x.id === step.matchId)!;
+    const put = (id: number | null) => (id === step.out ? step.in : id);
+    await tx
+      .update(matches)
+      .set({ a1: put(m.a1), a2: put(m.a2), b1: put(m.b1), b2: put(m.b2) })
+      .where(eq(matches.id, m.id));
+    await tx
+      .update(byes)
+      .set({ playerId: step.out })
+      .where(and(eq(byes.divisionId, divisionId), eq(byes.round, step.round), eq(byes.playerId, step.in)));
+  }
+  return result.plan;
 }
 
 export async function clearSchedule(tx: Tx, divisionId: number) {

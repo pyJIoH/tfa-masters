@@ -192,7 +192,13 @@ export function ScoreDialog({
   americano,
   isAdmin,
   onClose,
-}: Pick<BoardProps, "formatKey" | "americano" | "isAdmin"> & { match: MatchItem; onClose: () => void }) {
+  onSubstitute,
+}: Pick<BoardProps, "formatKey" | "americano" | "isAdmin"> & {
+  match: MatchItem;
+  onClose: () => void;
+  /** Открыть замену игрока (американо, только для организатора). */
+  onSubstitute?: () => void;
+}) {
   const format = MATCH_FORMATS[formatKey];
   const single = format.bestOf === 1;
   const [pending, startTransition] = useTransition();
@@ -294,6 +300,11 @@ export function ScoreDialog({
               onClick={() => run(() => clearScore(match.id))}
             >
               Сбросить результат
+            </button>
+          )}
+          {onSubstitute && !hasResult && (
+            <button type="button" className="text-brand font-semibold" disabled={pending} onClick={onSubstitute}>
+              Замена игрока
             </button>
           )}
           {isAdmin && !hasResult && match.bracket === null && (
