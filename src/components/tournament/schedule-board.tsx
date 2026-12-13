@@ -1,29 +1,34 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Coffee, PencilLine } from "lucide-react";
+import { ArrowLeftRight, Check, Coffee, PencilLine } from "lucide-react";
 import { cn } from "@/lib/format";
 import { MatchLines } from "../match-lines";
 import { useMe } from "../me/use-me";
 import { ScoreDialog } from "./score-dialog";
+import { SubstituteDialog } from "./substitute-dialog";
 import type { BoardProps, MatchItem, RoundItem } from "./types";
 
 const includes = (match: MatchItem, id: number | null) =>
   id !== null && (match.a.ids.includes(id) || match.b.ids.includes(id));
 
+/** Что откроется по нажатию на матч: счёт, только замена игрока (турнир ещё не начат) или ничего. */
+type CardAction = "score" | "swap" | null;
+
 function MatchCard({
   match,
   me,
-  editable,
+  action,
   onOpen,
   compact = false,
 }: {
   match: MatchItem;
   me: number | null;
-  editable: boolean;
+  action: CardAction;
   onOpen: () => void;
   compact?: boolean;
 }) {
+  const editable = action !== null;
   const played = match.status === "completed" || match.status === "walkover";
   const mine = includes(match, me);
   const isBye = match.status === "bye";
@@ -39,10 +44,16 @@ function MatchCard({
           {match.status === "walkover" && <span className="text-muted">неявка</span>}
           {isBye && <span className="text-muted">проходит дальше</span>}
           {mine && !played && !isBye && <span className="text-brand">ваш матч</span>}
-          {!played && !isBye && editable && !mine && (
+          {!played && !isBye && action === "score" && !mine && (
             <span className="text-brand inline-flex items-center gap-1">
               <PencilLine className="size-3" aria-hidden />
               счёт
+            </span>
+          )}
+          {action === "swap" && !mine && (
+            <span className="text-brand inline-flex items-center gap-1">
+              <ArrowLeftRight className="size-3" aria-hidden />
+              замена
             </span>
           )}
         </span>
@@ -70,7 +81,7 @@ function MatchCard({
       type="button"
       className={className}
       onClick={onOpen}
-      aria-label={`${played ? "Изменить счёт" : "Внести счёт"}: ${match.a.names.join(" / ") || "—"} — ${match.b.names.join(" / ") || "—"}`}
+      aria-label={`${action === "swap" ? "Заменить игрока" : played ? "Изменить счёт" : "Внести счёт"}: ${match.a.names.join(" / ") || "—"} — ${match.b.names.join(" / ") || "—"}`}
     >
       {body}
     </button>
@@ -81,13 +92,13 @@ function RoundCard({
   round,
   isCurrent,
   me,
-  canEdit,
+  actionFor,
   onOpen,
 }: {
   round: RoundItem;
   isCurrent: boolean;
   me: number | null;
-  canEdit: (m: MatchItem) => boolean;
+  actionFor: (m: MatchItem) => CardAction;
   onOpen: (m: MatchItem) => void;
 }) {
   const iRest = me !== null && round.byes.some((b) => b.id === me);
@@ -109,7 +120,7 @@ function RoundCard({
       </header>
       <div className="space-y-2.5">
         {round.matches.map((match) => (
-          <MatchCard key={match.id} match={match} me={me} editable={canEdit(match)} onOpen={() => onOpen(match)} />
+          <MatchCard key={match.id} match={match} me={me} action={actionFor(match)} onOpen={() => onOpen(match)} />
         ))}
       </div>
       {round.byes.length > 0 && (
@@ -135,13 +146,13 @@ function BracketView({
   title,
   rounds,
   me,
-  canEdit,
+  actionFor,
   onOpen,
 }: {
   title: string | null;
   rounds: RoundItem[];
   me: number | null;
-  canEdit: (m: MatchItem) => boolean;
+  actionFor: (m: MatchItem) => CardAction;
   onOpen: (m: MatchItem) => void;
 }) {
   // Если у сетки есть свой заголовок, названия кругов уходят на уровень ниже.
@@ -158,7 +169,7 @@ function BracketView({
               </RoundHeading>
               <div className="flex flex-1 flex-col justify-around gap-3">
                 {round.matches.map((match) => (
-                  <MatchCard key={match.id} match={match} me={me} editable={canEdit(match)} onOpen={() => onOpen(match)} compact />
+                  <MatchCard key={match.id} match={match} me={me} action={actionFor(match)} onOpen={() => onOpen(match)} compact />
                 ))}
               </div>
             </div>
@@ -170,15 +181,20 @@ function BracketView({
 }
 
 export function ScheduleBoard(props: BoardProps) {
-  const { rounds, canScore, live, currentRound, lockedNote } = props;
+  const { rounds, canScore, canSubstitute, live, currentRound, lockedNote } = props;
   // Выбор «это я» делается в блоке «Ваш следующий матч» над расписанием; здесь только подсветка.
   const [me] = useMe();
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [opened, setOpened] = useState<{ id: number; swap: boolean } | null>(null);
 
   const meHere = me ?? null;
   const all = rounds.flatMap((r) => r.matches);
-  const active = activeId === null ? null : (all.find((m) => m.id === activeId) ?? null);
+  const active = opened === null ? null : (all.find((m) => m.id === opened.id) ?? null);
   const canEdit = (m: MatchItem) => canScore && m.status !== "bye" && m.a.ids.length > 0 && m.b.ids.length > 0;
+  // Заменить можно в несыгранном матче раунда, в котором кто-то отдыхает.
+  const resting = new Map(rounds.map((r) => [r.round, r.byes.length]));
+  const canSwap = (m: MatchItem) => canSubstitute && m.status === "scheduled" && (resting.get(m.round) ?? 0) > 0;
+  const actionFor = (m: MatchItem): CardAction => (canEdit(m) ? "score" : canSwap(m) ? "swap" : null);
+  const open = (m: MatchItem) => setOpened({ id: m.id, swap: !canEdit(m) });
 
   // Раунды и туры (в том числе групповые) идут карточками, плей-офф и утешительная сетка — сетками.
   const league = rounds.filter((r) => r.stage === "league");
@@ -196,8 +212,8 @@ export function ScheduleBoard(props: BoardProps) {
       round={round}
       isCurrent={live && round.round === currentRound}
       me={meHere}
-      canEdit={canEdit}
-      onOpen={(m) => setActiveId(m.id)}
+      actionFor={actionFor}
+      onOpen={open}
     />
   );
   const brackets = hasBrackets && (
@@ -207,8 +223,8 @@ export function ScheduleBoard(props: BoardProps) {
           title={league.length > 0 ? "Плей-офф" : consolation.length > 0 ? "Основная сетка" : null}
           rounds={playoff}
           me={meHere}
-          canEdit={canEdit}
-          onOpen={(m) => setActiveId(m.id)}
+          actionFor={actionFor}
+          onOpen={open}
         />
       )}
       {consolation.length > 0 && (
@@ -216,8 +232,8 @@ export function ScheduleBoard(props: BoardProps) {
           title="Утешительная сетка"
           rounds={consolation}
           me={meHere}
-          canEdit={canEdit}
-          onOpen={(m) => setActiveId(m.id)}
+          actionFor={actionFor}
+          onOpen={open}
         />
       )}
     </>
@@ -247,14 +263,18 @@ export function ScheduleBoard(props: BoardProps) {
 
       {lockedNote && <p className="text-muted text-center text-[13px]">{lockedNote}</p>}
 
-      {active && (
+      {active && opened?.swap && (
+        <SubstituteDialog key={`swap-${active.id}`} match={active} rounds={rounds} onClose={() => setOpened(null)} />
+      )}
+      {active && !opened?.swap && (
         <ScoreDialog
           key={active.id}
           match={active}
           formatKey={props.formatKey}
           americano={props.americano}
           isAdmin={props.isAdmin}
-          onClose={() => setActiveId(null)}
+          onClose={() => setOpened(null)}
+          onSubstitute={canSwap(active) ? () => setOpened({ id: active.id, swap: true }) : undefined}
         />
       )}
     </div>

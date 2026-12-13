@@ -465,6 +465,7 @@ function ScheduleTab({
               americano={t.format === "americano"}
               canScore={scoring}
               isAdmin={access.admin}
+              canSubstitute={canManage && t.format === "americano"}
               live={t.status === "live"}
               currentRound={division.currentRound}
               lockedNote={lockedNote}
